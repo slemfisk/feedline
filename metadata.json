@@ -1,0 +1,6 @@
+{
+  "name": "Feedline",
+  "description": "A calm, minimalist RSS, Atom, and JSON Feed reader for following the web.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
