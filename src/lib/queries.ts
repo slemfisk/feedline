@@ -1,11 +1,12 @@
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
 import { api, type ArticleQueryParams } from './api';
-import type { Article, Settings } from '../shared/types';
+import type { Article, PaginatedArticlesResponse, Settings } from '../shared/types';
 
 export const queryKeys = {
   feeds: ['feeds'] as const,
@@ -69,9 +70,34 @@ export function useUpdateArticle() {
       id: string;
       patch: Partial<Pick<Article, 'isRead' | 'isSaved' | 'isHidden'>>;
     }) => api.updateArticle(id, patch),
-    onSuccess: ({ article }) => {
+    onSuccess: ({ article }, { patch }) => {
       qc.setQueryData(queryKeys.article(article.id), article);
-      void qc.invalidateQueries({ queryKey: ['articles'] });
+      if (patch.isHidden !== undefined) {
+        // Hiding removes rows from lists, which only the server can recompute.
+        void qc.invalidateQueries({ queryKey: ['articles'] });
+      } else {
+        // Improved: patch the article inside every cached list page instead of refetching
+        // all loaded pages (opening one article with 3 pages loaded used to cost 5 requests).
+        // Rows stay in place until the list is next refetched, so the list doesn't jump
+        // under the reader when an Unread-view article becomes read.
+        const { contentHtml: _body, ...listFields } = article;
+        qc.setQueriesData<InfiniteData<PaginatedArticlesResponse>>(
+          { queryKey: ['articles'] },
+          (data) =>
+            data && {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                articles: page.articles.map((a) =>
+                  a.id === article.id ? { ...a, ...listFields, contentHtml: a.contentHtml } : a
+                ),
+              })),
+            }
+        );
+        // Lists may now be stale for other filters (e.g. Unread); refetch when next viewed.
+        void qc.invalidateQueries({ queryKey: ['articles'], refetchType: 'none' });
+      }
+      // Sidebar unread counts: one small request.
       void qc.invalidateQueries({ queryKey: queryKeys.feeds });
     },
   });

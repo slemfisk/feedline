@@ -1,16 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import {
-  AlertTriangle,
-  Bookmark,
-  Inbox,
-  Loader2,
-  Plus,
-  RefreshCw,
-  SearchX,
-} from 'lucide-react';
-import { ArticleCard } from './components/ArticleCard';
+import { MotionConfig } from 'motion/react';
+import { AlertTriangle, X } from 'lucide-react';
+import { ArticleList } from './components/ArticleList';
+import type { ListDensity } from './components/ArticleRow';
+import { IconRail } from './components/IconRail';
 import { OfflineBanner } from './components/OfflineBanner';
 import { ReaderPanel } from './components/ReaderPanel';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -19,8 +13,8 @@ import {
   SourcesSettingsDrawer,
   type DrawerTab,
 } from './components/SourcesSettingsDrawer';
-import { Toolbar } from './components/Toolbar';
 import { ApiClientError } from './lib/api';
+import { useFocusTrap } from './lib/useFocusTrap';
 import {
   useArticleById,
   useArticlesInfinite,
@@ -31,18 +25,18 @@ import {
   useUpdateArticle,
   useUpdateSettings,
 } from './lib/queries';
+import { parseView, useMediaQuery, VIEW_LABELS, type ActiveView } from './lib/views';
 import type {
   Article,
   DateRangeFilter,
   Settings,
   SortOrder,
   ThemeMode,
-  ViewMode,
 } from './shared/types';
 
 const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
-  defaultView: 'grid',
+  defaultView: 'list',
   refreshIntervalMinutes: 60,
   openLinksInNewTab: true,
   hideReadArticles: false,
@@ -50,44 +44,41 @@ const DEFAULT_SETTINGS: Settings = {
   accentColor: '#8B5CF6',
 };
 
+const SIDEBAR_KEY = 'feedline.sidebarOpen';
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  );
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 export default function App() {
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // URL-synced filters
-  const rawView = searchParams.get('view');
-  const activeView: 'all' | 'unread' | 'saved' =
-    rawView === 'unread' || rawView === 'saved' ? rawView : 'all';
+  // Layout tiers: mobile < 768px (single view), tablet 768-1279px (overlay sidebar),
+  // desktop >= 1280px (all four panes side by side).
+  const isMobile = !useMediaQuery('(min-width: 768px)');
+  const isWide = useMediaQuery('(min-width: 1280px)');
+
+  // URL-synced filters (shareable, and preserved across reader open/close and reloads)
+  const activeView: ActiveView = parseView(searchParams.get('view'));
   const activeCategory = searchParams.get('category') || '';
   const activeSourceId = searchParams.get('source') || '';
   const rawDate = searchParams.get('date');
-  const dateRange: DateRangeFilter =
-    rawDate === 'today' || rawDate === 'week' ? rawDate : 'all';
+  const dateRange: DateRangeFilter = rawDate === 'today' || rawDate === 'week' ? rawDate : 'all';
   const rawSort = searchParams.get('sort');
-  const sortOrder: SortOrder =
-    rawSort === 'oldest' || rawSort === 'source' ? rawSort : 'newest';
+  const sortOrder: SortOrder = rawSort === 'oldest' || rawSort === 'source' ? rawSort : 'newest';
   const urlQuery = searchParams.get('q') || '';
   const openArticleId = searchParams.get('article') || null;
 
   const [searchDraft, setSearchDraft] = useState(urlQuery);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [drawerState, setDrawerState] = useState<{
-    tab: DrawerTab;
-    focusAdd: boolean;
-  } | null>(null);
+  const [dockedSidebarOpen, setDockedSidebarOpen] = useState(
+    () => globalThis.localStorage?.getItem(SIDEBAR_KEY) !== 'false'
+  );
+  const [overlaySidebarOpen, setOverlaySidebarOpen] = useState(false);
+  const [drawerState, setDrawerState] = useState<{ tab: DrawerTab; focusAdd: boolean } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [keyboardFocusedId, setKeyboardFocusedId] = useState<string | null>(null);
-  const [viewModeOverride, setViewModeOverride] = useState<ViewMode | null>(null);
   const [statusToast, setStatusToast] = useState<{
     type: 'info' | 'error';
     message: string;
@@ -96,7 +87,12 @@ export default function App() {
   const [confirmMarkAllRead, setConfirmMarkAllRead] = useState(false);
   const [readerSnapshot, setReaderSnapshot] = useState<Article[] | null>(null);
 
+  const sidebarOpen = isWide ? dockedSidebarOpen : overlaySidebarOpen;
+
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const overlaySidebarRef = useRef<HTMLDivElement>(null);
+  // Overlay sidebar (tablet/mobile) is a modal: keep Tab inside it, restore focus on close.
+  useFocusTrap(overlaySidebarRef, !isWide && overlaySidebarOpen);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback(
@@ -122,10 +118,9 @@ export default function App() {
 
     const applyMode = (isDark: boolean) => {
       root.classList.toggle('dark', isDark);
-      const metaTheme = document.querySelector('meta[name="theme-color"]');
-      if (metaTheme) {
-        metaTheme.setAttribute('content', isDark ? '#0B0B0F' : '#F7F7FA');
-      }
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute('content', isDark ? '#0A111E' : '#F7F7FA');
     };
 
     if (settings.theme === 'system') {
@@ -151,11 +146,8 @@ export default function App() {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
-          if (searchDraft.trim()) {
-            next.set('q', searchDraft.trim());
-          } else {
-            next.delete('q');
-          }
+          if (searchDraft.trim()) next.set('q', searchDraft.trim());
+          else next.delete('q');
           return next;
         },
         { replace: true }
@@ -164,33 +156,27 @@ export default function App() {
     return () => window.clearTimeout(handle);
   }, [searchDraft, urlQuery, setSearchParams]);
 
-  const effectiveViewMode = viewModeOverride ?? settings.defaultView;
+  const density: ListDensity = settings.defaultView === 'compact' ? 'compact' : 'comfortable';
 
-  const effectiveReadState =
+  const effectiveReadState: 'all' | 'unread' | 'read' =
     activeView === 'unread' || (activeView === 'all' && settings.hideReadArticles)
       ? 'unread'
-      : 'all';
+      : activeView === 'read'
+        ? 'read'
+        : 'all';
 
   const articleParams = useMemo(
     () => ({
       sourceId: activeSourceId || undefined,
       category: activeCategory || undefined,
       q: urlQuery || undefined,
-      readState: effectiveReadState as 'all' | 'unread' | 'read',
+      readState: effectiveReadState,
       savedOnly: activeView === 'saved',
       dateRange,
       sort: sortOrder,
       limit: 24,
     }),
-    [
-      activeSourceId,
-      activeCategory,
-      urlQuery,
-      effectiveReadState,
-      activeView,
-      dateRange,
-      sortOrder,
-    ]
+    [activeSourceId, activeCategory, urlQuery, effectiveReadState, activeView, dateRange, sortOrder]
   );
 
   const articlesQuery = useArticlesInfinite(articleParams);
@@ -206,9 +192,10 @@ export default function App() {
     [articlesQuery.data]
   );
 
-  const totalMatching = articlesQuery.data?.pages[0]?.totalCount ?? 0;
+  const totalMatching = articlesQuery.data?.pages[0]?.totalCount ?? null;
 
-  // Keep navigation queue stable while the reader is open even if opening marks an item read and removes it from Unread/hideReadArticles
+  // Keep the navigation queue stable while the reader is open, even if opening marks an
+  // item read and a refetch removes it from Unread / hideReadArticles lists.
   const navArticles = useMemo(() => {
     if (!openArticleId || !readerSnapshot) return articles;
     if (articles.some((a) => a.id === openArticleId)) return articles;
@@ -238,37 +225,36 @@ export default function App() {
     return navArticles.findIndex((a) => a.id === openArticleId);
   }, [navArticles, openArticleId]);
 
-  // Clear reader snapshot once reader closes
   useEffect(() => {
-    if (!openArticleId) {
-      setReaderSnapshot(null);
-    }
+    if (!openArticleId) setReaderSnapshot(null);
   }, [openArticleId]);
 
   const updateParams = useCallback(
-    (updater: (next: URLSearchParams) => void) => {
+    (updater: (next: URLSearchParams) => void, options?: { replace?: boolean }) => {
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         updater(next);
         return next;
-      });
+      }, options);
     },
     [setSearchParams]
   );
 
+  // Latest values for the stable open handler below.
+  const latestRef = useRef({ articles, openArticleId });
+  latestRef.current = { articles, openArticleId };
+
   const handleOpenArticle = useCallback(
     (article: Article) => {
-      setDrawerState(null); // Reader and drawer are mutually exclusive
+      const { articles: currentArticles, openArticleId: currentOpenId } = latestRef.current;
       setKeyboardFocusedId(article.id);
       setReaderSnapshot((prev) => {
-        if (prev && prev.some((a) => a.id === article.id)) {
-          return prev;
-        }
-        return articles.length > 0 ? articles : [article];
+        if (prev && prev.some((a) => a.id === article.id)) return prev;
+        return currentArticles.length > 0 ? currentArticles : [article];
       });
-      updateParams((next) => {
-        next.set('article', article.id);
-      });
+      // Switching between articles replaces the history entry; opening from the list pushes
+      // one, so the browser/Android back button returns to the list.
+      updateParams((next) => next.set('article', article.id), { replace: Boolean(currentOpenId) });
       if (!article.isRead) {
         updateArticle.mutate(
           { id: article.id, patch: { isRead: true } },
@@ -276,82 +262,84 @@ export default function App() {
             onError: (err) => {
               showToast({
                 type: 'error',
-                message:
-                  err instanceof ApiClientError
-                    ? err.message
-                    : 'Could not mark article as read.',
+                message: err instanceof ApiClientError ? err.message : 'Could not mark article as read.',
               });
             },
           }
         );
       }
     },
-    [articles, updateParams, updateArticle, showToast]
+    // updateArticle.mutate is stable; the rest is read from latestRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [updateParams, showToast]
   );
 
   const handleCloseReader = useCallback(() => {
+    const closingId = latestRef.current.openArticleId;
     setReaderSnapshot(null);
-    updateParams((next) => {
-      next.delete('article');
-    });
+    updateParams((next) => next.delete('article'));
+    // Return keyboard focus to the row that opened the article.
+    if (closingId) {
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-article-id="${closingId}"]`)?.focus({ preventScroll: true });
+      });
+    }
   }, [updateParams]);
 
-  const handleOpenDrawer = useCallback(
-    (tab: DrawerTab, focusAdd = false) => {
-      // Mutually exclusive with Reader
-      setReaderSnapshot(null);
-      updateParams((next) => {
-        next.delete('article');
+  const handleOpenDrawer = useCallback((tab: DrawerTab, focusAdd = false) => {
+    setOverlaySidebarOpen(false);
+    setDrawerState({ tab, focusAdd });
+  }, []);
+
+  const handleToggleSidebar = useCallback(() => {
+    if (isWide) {
+      setDockedSidebarOpen((prev) => {
+        try {
+          localStorage.setItem(SIDEBAR_KEY, String(!prev));
+        } catch {
+          // ignore storage errors
+        }
+        return !prev;
       });
-      setDrawerState({ tab, focusAdd });
-    },
-    [updateParams]
-  );
+    } else {
+      setOverlaySidebarOpen((prev) => !prev);
+    }
+  }, [isWide]);
 
   const handleToggleRead = useCallback(
     (article: Article) => {
       updateArticle.mutate(
-        {
-          id: article.id,
-          patch: { isRead: !article.isRead },
-        },
+        { id: article.id, patch: { isRead: !article.isRead } },
         {
           onError: (err) => {
             showToast({
               type: 'error',
-              message:
-                err instanceof ApiClientError
-                  ? err.message
-                  : 'Could not update read status.',
+              message: err instanceof ApiClientError ? err.message : 'Could not update read status.',
             });
           },
         }
       );
     },
-    [updateArticle, showToast]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showToast]
   );
 
   const handleToggleSave = useCallback(
     (article: Article) => {
       updateArticle.mutate(
-        {
-          id: article.id,
-          patch: { isSaved: !article.isSaved },
-        },
+        { id: article.id, patch: { isSaved: !article.isSaved } },
         {
           onError: (err) => {
             showToast({
               type: 'error',
-              message:
-                err instanceof ApiClientError
-                  ? err.message
-                  : 'Could not update saved status.',
+              message: err instanceof ApiClientError ? err.message : 'Could not update starred status.',
             });
           },
         }
       );
     },
-    [updateArticle, showToast]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showToast]
   );
 
   const handleRefreshAll = useCallback(async () => {
@@ -361,49 +349,42 @@ export default function App() {
       const addedTotal = res.results.reduce((acc, r) => acc + r.addedCount, 0);
       const errorCount = res.results.filter((r) => r.status === 'error').length;
       if (res.refreshedCount === 0) {
-        showToast({
-          type: 'info',
-          message: 'Demo sources are offline samples. Add a live feed to fetch updates.',
-        });
+        showToast({ type: 'info', message: 'Demo sources are offline samples. Add a live feed to fetch updates.' });
       } else if (errorCount > 0) {
         showToast({
           type: 'info',
           message: `Refreshed ${res.refreshedCount} sources (${addedTotal} new). ${errorCount} failed — check Sources.`,
         });
       } else {
-        showToast({
-          type: 'info',
-          message: `Refreshed ${res.refreshedCount} sources · ${addedTotal} new articles.`,
-        });
+        showToast({ type: 'info', message: `Refreshed ${res.refreshedCount} sources · ${addedTotal} new articles.` });
       }
     } catch (err) {
       showToast({
         type: 'error',
-        message:
-          err instanceof ApiClientError
-            ? err.message
-            : 'Unable to refresh feeds right now.',
+        message: err instanceof ApiClientError ? err.message : 'Unable to refresh feeds right now.',
       });
     }
   }, [refreshAll, showToast]);
 
   const handleCycleTheme = useCallback(() => {
     const order: ThemeMode[] = ['dark', 'light', 'system'];
-    const idx = order.indexOf(settings.theme);
-    const nextTheme = order[(idx + 1) % order.length];
+    const nextTheme = order[(order.indexOf(settings.theme) + 1) % order.length];
     updateSettings.mutate(
       { theme: nextTheme },
       {
         onError: (err) => {
           showToast({
             type: 'error',
-            message:
-              err instanceof ApiClientError ? err.message : 'Could not update theme.',
+            message: err instanceof ApiClientError ? err.message : 'Could not update theme.',
           });
         },
       }
     );
   }, [settings.theme, updateSettings, showToast]);
+
+  const handleToggleDensity = useCallback(() => {
+    updateSettings.mutate({ defaultView: density === 'compact' ? 'list' : 'compact' });
+  }, [density, updateSettings]);
 
   const handleClearFilters = useCallback(() => {
     setSearchDraft('');
@@ -416,6 +397,24 @@ export default function App() {
       next.delete('q');
     });
   }, [updateParams]);
+
+  // Choosing a scope from the sidebar or rail. Overlay sidebars close so the list is visible.
+  const selectScope = useCallback(
+    (scope: { view?: ActiveView; category?: string; sourceId?: string }) => {
+      updateParams((next) => {
+        if (scope.view !== undefined) {
+          if (scope.view === 'all') next.delete('view');
+          else next.set('view', scope.view);
+        }
+        if (scope.category) next.set('category', scope.category);
+        else next.delete('category');
+        if (scope.sourceId) next.set('source', scope.sourceId);
+        else next.delete('source');
+      });
+      setOverlaySidebarOpen(false);
+    },
+    [updateParams]
+  );
 
   const executeMarkVisibleRead = useCallback(async () => {
     setConfirmMarkAllRead(false);
@@ -445,10 +444,7 @@ export default function App() {
     } catch (err) {
       showToast({
         type: 'error',
-        message:
-          err instanceof ApiClientError
-            ? err.message
-            : 'Could not mark articles as read.',
+        message: err instanceof ApiClientError ? err.message : 'Could not mark articles as read.',
       });
     }
   }, [markReadAll, activeSourceId, activeCategory, urlQuery, activeView, dateRange, showToast]);
@@ -465,8 +461,7 @@ export default function App() {
       } catch (err) {
         showToast({
           type: 'error',
-          message:
-            err instanceof ApiClientError ? err.message : 'Could not undo mark read.',
+          message: err instanceof ApiClientError ? err.message : 'Could not undo mark read.',
         });
       }
     },
@@ -483,32 +478,26 @@ export default function App() {
     void executeMarkVisibleRead();
   }, [activeSourceId, activeCategory, urlQuery, activeView, dateRange, executeMarkVisibleRead]);
 
+  const handleFetchNextPage = useCallback(() => {
+    void articlesQuery.fetchNextPage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [articlesQuery.fetchNextPage]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === 'Escape') {
-        if (shortcutsOpen) {
-          setShortcutsOpen(false);
-          return;
-        }
-        if (drawerState) {
-          setDrawerState(null);
-          return;
-        }
-        if (openArticleId) {
-          handleCloseReader();
-          return;
-        }
-        if (mobileNavOpen) {
-          setMobileNavOpen(false);
-          return;
-        }
+        if (shortcutsOpen) return setShortcutsOpen(false);
+        if (drawerState) return setDrawerState(null);
+        if (overlaySidebarOpen) return setOverlaySidebarOpen(false);
+        if (openArticleId) return handleCloseReader();
         return;
       }
 
-      if (isEditableElement(e.target)) return;
+      // Shortcuts are off while typing or while a dialog/drawer has focus.
+      if (isEditableElement(e.target) || drawerState || shortcutsOpen) return;
 
       if (e.key === '/') {
         e.preventDefault();
@@ -525,42 +514,30 @@ export default function App() {
       if (navArticles.length === 0) return;
 
       const currentId = openArticleId || keyboardFocusedId;
-      const currentIdx = currentId
-        ? navArticles.findIndex((a) => a.id === currentId)
-        : -1;
+      const currentIdx = currentId ? navArticles.findIndex((a) => a.id === currentId) : -1;
 
-      if (e.key === 'j') {
+      if (e.key === 'j' || e.key === 'k') {
         e.preventDefault();
-        const nextIdx = Math.min(navArticles.length - 1, currentIdx + 1);
+        const nextIdx =
+          e.key === 'j'
+            ? Math.min(navArticles.length - 1, currentIdx + 1)
+            : currentIdx <= 0
+              ? 0
+              : currentIdx - 1;
         const target = navArticles[nextIdx];
         if (target) {
           setKeyboardFocusedId(target.id);
-          document
-            .querySelector(`[data-article-id="${target.id}"]`)
-            ?.scrollIntoView({ block: 'nearest' });
+          document.querySelector(`[data-article-id="${target.id}"]`)?.scrollIntoView({ block: 'nearest' });
           if (openArticleId) handleOpenArticle(target);
         }
         return;
       }
 
-      if (e.key === 'k') {
-        e.preventDefault();
-        const prevIdx = currentIdx <= 0 ? 0 : currentIdx - 1;
-        const target = navArticles[prevIdx];
-        if (target) {
-          setKeyboardFocusedId(target.id);
-          document
-            .querySelector(`[data-article-id="${target.id}"]`)
-            ?.scrollIntoView({ block: 'nearest' });
-          if (openArticleId) handleOpenArticle(target);
-        }
-        return;
-      }
-
-      const selectedArticle =
-        (currentIdx >= 0 ? navArticles[currentIdx] : null) ?? activeArticle;
+      const selectedArticle = (currentIdx >= 0 ? navArticles[currentIdx] : null) ?? activeArticle;
 
       if ((e.key === 'Enter' || e.key === 'o') && selectedArticle && !openArticleId) {
+        // Enter on a focused row button is handled by the button itself.
+        if (e.key === 'Enter' && (e.target as HTMLElement)?.closest?.('button, a')) return;
         e.preventDefault();
         handleOpenArticle(selectedArticle);
         return;
@@ -589,7 +566,7 @@ export default function App() {
     handleToggleRead,
     handleToggleSave,
     keyboardFocusedId,
-    mobileNavOpen,
+    overlaySidebarOpen,
     openArticleId,
     shortcutsOpen,
   ]);
@@ -598,448 +575,255 @@ export default function App() {
   const categories = (feedsQuery.data?.categories ?? []).map((c) => c.name);
   const failedSources = sources.filter((s) => Boolean(s.lastError));
   const hasDemoSources = feedsQuery.data?.totals.hasDemoSources ?? false;
+  const activeSource = sources.find((s) => s.id === activeSourceId);
 
   const hasActiveFilters = Boolean(
     activeCategory || activeSourceId || dateRange !== 'all' || urlQuery || activeView !== 'all'
   );
 
-  const canMarkVisibleRead = articles.some((a) => !a.isRead);
+  const listTitle = activeSource
+    ? activeSource.title
+    : activeCategory
+      ? activeCategory
+      : VIEW_LABELS[activeView];
+
+  const notices = (
+    <>
+      {statusToast && (
+        <div
+          role={statusToast.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[12px] ${
+            statusToast.type === 'error'
+              ? 'border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error-text)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+          }`}
+        >
+          <span>{statusToast.message}</span>
+          <span className="flex shrink-0 items-center gap-2">
+            {statusToast.undoIds && statusToast.undoIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleUndoMarkRead(statusToast.undoIds!)}
+                className="font-medium text-[var(--highlight)] hover:underline"
+              >
+                Undo
+              </button>
+            )}
+            <button type="button" onClick={() => setStatusToast(null)} aria-label="Dismiss message" className="rounded p-0.5">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </span>
+        </div>
+      )}
+
+      {confirmMarkAllRead && (
+        <div
+          role="alertdialog"
+          aria-label="Confirm mark all articles read"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-[12px] text-[var(--status-warning-text)]"
+        >
+          <span>Mark every unread article as read?</span>
+          <span className="flex items-center gap-2">
+            <button type="button" onClick={() => setConfirmMarkAllRead(false)} className="font-medium hover:underline">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void executeMarkVisibleRead()}
+              disabled={markReadAll.isPending}
+              className="rounded-md bg-[var(--accent)] px-2.5 py-1 font-medium text-white disabled:opacity-50"
+            >
+              Mark all read
+            </button>
+          </span>
+        </div>
+      )}
+
+      {failedSources.length > 0 && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-[12px] text-[var(--status-warning-text)]">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {failedSources.length} {failedSources.length === 1 ? 'feed has' : 'feeds have'} a fetch error.
+          </span>
+          <button type="button" onClick={() => handleOpenDrawer('sources')} className="shrink-0 font-medium hover:underline">
+            Inspect
+          </button>
+        </div>
+      )}
+
+      {hasDemoSources && !activeSourceId && (
+        <p className="px-1 text-[11px] text-[var(--text-muted)]">
+          Includes offline demo feeds.{' '}
+          <button type="button" onClick={() => handleOpenDrawer('sources', true)} className="font-medium text-[var(--highlight)] hover:underline">
+            Add a live feed
+          </button>
+        </p>
+      )}
+    </>
+  );
+
+  const sidebar = (
+    <Sidebar
+      feedsData={feedsQuery.data}
+      isLoading={feedsQuery.isLoading}
+      activeView={activeView}
+      activeCategory={activeCategory}
+      activeSourceId={activeSourceId}
+      theme={settings.theme}
+      showUtilities={isMobile}
+      isRefreshing={refreshAll.isPending}
+      onClose={isWide ? undefined : () => setOverlaySidebarOpen(false)}
+      onSelectView={(view) => selectScope({ view })}
+      onSelectCategory={(category) => selectScope({ category })}
+      onSelectSource={(sourceId) => selectScope({ sourceId })}
+      onOpenAddSource={() => handleOpenDrawer('sources', true)}
+      onOpenSettings={() => handleOpenDrawer('preferences')}
+      onRefresh={() => void handleRefreshAll()}
+      onCycleTheme={handleCycleTheme}
+    />
+  );
+
+  const reader = (
+    <ReaderPanel
+      article={activeArticle}
+      isLoadingBody={Boolean(
+        activeArticle && !activeArticle.contentHtml && directArticleQuery.isLoading
+      )}
+      openLinksInNewTab={settings.openLinksInNewTab}
+      hasPrev={activeArticleIndex > 0}
+      hasNext={activeArticleIndex >= 0 && activeArticleIndex < navArticles.length - 1}
+      backLabel={isMobile ? listTitle : undefined}
+      onPrev={() => {
+        if (activeArticleIndex > 0) handleOpenArticle(navArticles[activeArticleIndex - 1]);
+      }}
+      onNext={() => {
+        if (activeArticleIndex >= 0 && activeArticleIndex < navArticles.length - 1) {
+          handleOpenArticle(navArticles[activeArticleIndex + 1]);
+        }
+      }}
+      onClose={handleCloseReader}
+      onToggleRead={handleToggleRead}
+      onToggleSave={handleToggleSave}
+    />
+  );
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-screen w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-        {/* Left Navigation Sidebar */}
-        <Sidebar
-          feedsData={feedsQuery.data}
+      <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-rail)] text-[var(--text-primary)]">
+        <IconRail
           activeView={activeView}
-          activeCategory={activeCategory}
-          activeSourceId={activeSourceId}
+          hasScope={Boolean(activeCategory || activeSourceId)}
+          sidebarOpen={sidebarOpen}
           theme={settings.theme}
-          mobileOpen={mobileNavOpen}
-          onCloseMobile={() => setMobileNavOpen(false)}
-          onSelectView={(view) =>
-            updateParams((next) => {
-              if (view === 'all') next.delete('view');
-              else next.set('view', view);
-              next.delete('category');
-              next.delete('source');
-            })
-          }
-          onSelectCategory={(cat) =>
-            updateParams((next) => {
-              if (cat) next.set('category', cat);
-              else next.delete('category');
-              next.delete('source');
-            })
-          }
-          onSelectSource={(srcId) =>
-            updateParams((next) => {
-              if (srcId) next.set('source', srcId);
-              else next.delete('source');
-              next.delete('category');
-            })
-          }
-          onOpenAddSource={() => handleOpenDrawer('sources', true)}
-          onOpenSettings={() => handleOpenDrawer('preferences')}
+          isRefreshing={refreshAll.isPending}
+          onToggleSidebar={handleToggleSidebar}
+          onSelectView={(view) => selectScope({ view })}
+          onAddSource={() => handleOpenDrawer('sources', true)}
+          onRefresh={() => void handleRefreshAll()}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
           onCycleTheme={handleCycleTheme}
+          onOpenSettings={() => handleOpenDrawer('preferences')}
         />
 
-        {/* Center Main Reading Area */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <Toolbar
-            searchInputRef={searchInputRef}
-            searchQuery={searchDraft}
-            onSearchChange={setSearchDraft}
-            activeView={activeView}
-            onSelectView={(view) =>
-              updateParams((next) => {
-                if (view === 'all') next.delete('view');
-                else next.set('view', view);
-              })
-            }
-            dateRange={dateRange}
-            onDateRangeChange={(val) =>
-              updateParams((next) => {
-                if (val === 'all') next.delete('date');
-                else next.set('date', val);
-              })
-            }
-            activeCategory={activeCategory}
-            categories={categories}
-            onCategoryChange={(cat) =>
-              updateParams((next) => {
-                if (cat) next.set('category', cat);
-                else next.delete('category');
-                next.delete('source');
-              })
-            }
-            activeSourceId={activeSourceId}
-            sources={sources}
-            onSourceChange={(srcId) =>
-              updateParams((next) => {
-                if (srcId) next.set('source', srcId);
-                else next.delete('source');
-              })
-            }
-            sortOrder={sortOrder}
-            onSortChange={(val) =>
-              updateParams((next) => {
-                if (val === 'newest') next.delete('sort');
-                else next.set('sort', val);
-              })
-            }
-            viewMode={effectiveViewMode}
-            onViewModeChange={(mode) => {
-              setViewModeOverride(mode);
-              updateSettings.mutate({ defaultView: mode });
-            }}
-            lastUpdatedAt={feedsQuery.data?.totals.lastUpdatedAt ?? null}
-            isRefreshing={refreshAll.isPending}
-            onRefreshAll={() => void handleRefreshAll()}
-            onOpenMobileNav={() => setMobileNavOpen(true)}
-            onOpenSettings={() => handleOpenDrawer('sources')}
-            onOpenShortcuts={() => setShortcutsOpen(true)}
-            hasActiveFilters={hasActiveFilters}
-            onClearFilters={handleClearFilters}
-            canMarkVisibleRead={canMarkVisibleRead}
-            isMarkingRead={markReadAll.isPending}
-            onMarkVisibleRead={handleMarkVisibleRead}
-          />
+        {/* Desktop: docked feed sidebar */}
+        {isWide && dockedSidebarOpen && (
+          <aside className="w-[236px] shrink-0 border-r border-[var(--border-subtle)]">{sidebar}</aside>
+        )}
 
-          <main className="flex-1 overflow-y-auto px-4 py-5 lg:px-6">
-            <div className="mx-auto max-w-[1360px] space-y-4">
-              {/* Quiet status & error notices */}
-              {statusToast && (
-                <div
-                  role={statusToast.type === 'error' ? 'alert' : 'status'}
-                  aria-live="polite"
-                  className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
-                    statusToast.type === 'error'
-                      ? 'border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error-text)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  <span>{statusToast.message}</span>
-                  {statusToast.undoIds && statusToast.undoIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => void handleUndoMarkRead(statusToast.undoIds!)}
-                      className="font-medium text-[var(--accent)] hover:underline"
-                    >
-                      Undo
-                    </button>
-                  )}
-                </div>
-              )}
+        {/* Tablet: overlay beside the rail. Mobile: a full-screen "Feeds" view. */}
+        {!isWide && overlaySidebarOpen && (
+          <div ref={overlaySidebarRef} className="fixed inset-0 z-40 flex md:left-[52px]" role="dialog" aria-modal="true" aria-label="Feeds">
+            <aside className="relative z-10 h-full w-full border-r border-[var(--border-subtle)] shadow-2xl md:w-[280px]">
+              {sidebar}
+            </aside>
+            <div className="hidden flex-1 bg-black/50 md:block" onClick={() => setOverlaySidebarOpen(false)} aria-hidden="true" />
+          </div>
+        )}
 
-              {confirmMarkAllRead && (
-                <div
-                  role="alertdialog"
-                  aria-label="Confirm mark all articles read"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3.5 py-2.5 text-xs text-[var(--status-warning-text)]"
-                >
-                  <span>Mark all unread articles across every source as read?</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmMarkAllRead(false)}
-                      className="rounded-md px-2.5 py-1 font-medium hover:underline"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void executeMarkVisibleRead()}
-                      disabled={markReadAll.isPending}
-                      className="rounded-md bg-[var(--accent)] px-3 py-1 font-medium text-white hover:opacity-90 disabled:opacity-50"
-                    >
-                      Mark all read
-                    </button>
-                  </div>
-                </div>
-              )}
+        <div className="flex min-w-0 flex-1">
+          <div className={isMobile ? 'w-full' : 'w-[clamp(320px,33vw,460px)] shrink-0'}>
+            <ArticleList
+              title={listTitle}
+              totalCount={totalMatching}
+              articles={articles}
+              isLoading={articlesQuery.isLoading}
+              isError={articlesQuery.isError}
+              hasNextPage={Boolean(articlesQuery.hasNextPage)}
+              isFetchingNextPage={articlesQuery.isFetchingNextPage}
+              hasAnySources={feedsQuery.isLoading || sources.length > 0}
+              selectedId={openArticleId}
+              keyboardFocusedId={keyboardFocusedId}
+              showSource={!activeSourceId}
+              density={density}
+              activeView={activeView}
+              sortOrder={sortOrder}
+              dateRange={dateRange}
+              searchQuery={searchDraft}
+              searchInputRef={searchInputRef}
+              hasActiveFilters={hasActiveFilters}
+              canMarkRead={articles.some((a) => !a.isRead)}
+              isMarkingRead={markReadAll.isPending}
+              notices={notices}
+              onBack={isMobile ? () => setOverlaySidebarOpen(true) : undefined}
+              onOpen={handleOpenArticle}
+              onFetchNextPage={handleFetchNextPage}
+              onRetry={() => void articlesQuery.refetch()}
+              onSelectView={(view) =>
+                updateParams((next) => {
+                  if (view === 'all') next.delete('view');
+                  else next.set('view', view);
+                })
+              }
+              onSortChange={(val) =>
+                updateParams((next) => {
+                  if (val === 'newest') next.delete('sort');
+                  else next.set('sort', val);
+                })
+              }
+              onDateRangeChange={(val) =>
+                updateParams((next) => {
+                  if (val === 'all') next.delete('date');
+                  else next.set('date', val);
+                })
+              }
+              onSearchChange={setSearchDraft}
+              onClearFilters={handleClearFilters}
+              onMarkRead={handleMarkVisibleRead}
+              onToggleDensity={handleToggleDensity}
+              onAddSource={() => handleOpenDrawer('sources', true)}
+            />
+          </div>
 
-              {hasDemoSources && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
-                  <span>
-                    Showing built-in offline demo feeds alongside any subscriptions you add.
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenDrawer('sources', true)}
-                      className="font-medium text-[var(--accent)] hover:underline"
-                    >
-                      Add live feed
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenDrawer('preferences')}
-                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                      Manage in Settings
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {failedSources.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3.5 py-2 text-xs text-[var(--status-warning-text)]">
-                  <span className="flex items-center gap-2">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      {failedSources.length}{' '}
-                      {failedSources.length === 1 ? 'source has' : 'sources have'} a fetch
-                      error ({failedSources[0].title}). Other feeds continue normally.
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenDrawer('sources')}
-                    className="font-medium underline-offset-2 hover:underline"
-                  >
-                    Inspect sources
-                  </button>
-                </div>
-              )}
-
-              {/* Loading Skeletons */}
-              {articlesQuery.isLoading && (
-                <div
-                  className={
-                    effectiveViewMode === 'grid'
-                      ? 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'
-                      : 'space-y-3'
-                  }
-                  aria-label="Loading articles"
-                >
-                  {Array.from({ length: 6 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className="h-56 animate-pulse rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4"
-                    >
-                      <div className="h-3 w-32 rounded bg-[var(--bg-elevated)]" />
-                      <div className="mt-4 h-5 w-4/5 rounded bg-[var(--bg-elevated)]" />
-                      <div className="mt-2 h-3.5 w-full rounded bg-[var(--bg-elevated)]" />
-                      <div className="mt-6 h-24 w-full rounded-lg bg-[var(--bg-elevated)]" />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* API Error State */}
-              {articlesQuery.isError && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-center">
-                  <p className="text-sm font-medium text-[var(--text-primary)]">
-                    Could not load stored articles.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void articlesQuery.refetch()}
-                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Retry
-                  </button>
-                </div>
-              )}
-
-              {/* Empty State: No sources at all */}
-              {!articlesQuery.isLoading &&
-                !articlesQuery.isError &&
-                sources.length === 0 && (
-                  <div className="mx-auto my-12 max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center">
-                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                      <Inbox className="h-5 w-5" />
-                    </div>
-                    <h2 className="mt-4 font-display text-lg font-semibold text-[var(--text-primary)]">
-                      Your reading desk is empty
-                    </h2>
-                    <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-                      Subscribe to an RSS, Atom, or JSON feed, or import an OPML subscription list to start reading.
-                    </p>
-                    <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenDrawer('sources', true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white"
-                      >
-                        <Plus className="h-4 w-4" />
-                        Add source
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenDrawer('preferences')}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-2 text-sm font-medium text-[var(--text-primary)]"
-                      >
-                        Import OPML
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-              {/* Empty State: Sources exist, but filters match nothing */}
-              {!articlesQuery.isLoading &&
-                !articlesQuery.isError &&
-                sources.length > 0 &&
-                articles.length === 0 && (
-                  <div className="mx-auto my-12 max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center">
-                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                      {activeView === 'saved' ? (
-                        <Bookmark className="h-5 w-5" />
-                      ) : (
-                        <SearchX className="h-5 w-5" />
-                      )}
-                    </div>
-                    <h2 className="mt-4 font-display text-lg font-semibold text-[var(--text-primary)]">
-                      {activeView === 'saved'
-                        ? 'No saved articles yet'
-                        : activeView === 'unread'
-                          ? 'Everything is caught up'
-                          : 'No matching articles'}
-                    </h2>
-                    <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-                      {activeView === 'saved'
-                        ? 'Bookmark any article from the grid or reader to keep it here.'
-                        : hasActiveFilters
-                          ? 'Try clearing your search query or adjusting the active category, date, or read filters.'
-                          : 'Refresh your sources to check for new posts.'}
-                    </p>
-                    {hasActiveFilters && (
-                      <button
-                        type="button"
-                        onClick={handleClearFilters}
-                        className="mt-5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white"
-                      >
-                        Clear filters
-                      </button>
-                    )}
-                  </div>
-                )}
-
-              {/* Populated Articles List / Grid / Compact */}
-              {articles.length > 0 && (
-                <>
-                  <div
-                    className={
-                      effectiveViewMode === 'grid'
-                        ? 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'
-                        : effectiveViewMode === 'list'
-                          ? 'space-y-3'
-                          : 'overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]'
-                    }
-                  >
-                    {articles.map((article) => (
-                      <ArticleCard
-                        key={article.id}
-                        article={article}
-                        viewMode={effectiveViewMode}
-                        isSelected={openArticleId === article.id}
-                        isKeyboardFocused={keyboardFocusedId === article.id}
-                        openLinksInNewTab={settings.openLinksInNewTab}
-                        onOpen={handleOpenArticle}
-                        onToggleRead={handleToggleRead}
-                        onToggleSave={handleToggleSave}
-                      />
-                    ))}
-                  </div>
-
-                  {/* Pagination Footer */}
-                  <div className="flex items-center justify-between pt-2 pb-6 text-xs text-[var(--text-muted)]">
-                    <span className="tabular-nums">
-                      Showing {articles.length} of {totalMatching} articles
-                    </span>
-
-                    {articlesQuery.hasNextPage && (
-                      <button
-                        type="button"
-                        onClick={() => void articlesQuery.fetchNextPage()}
-                        disabled={articlesQuery.isFetchingNextPage}
-                        className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] disabled:opacity-50"
-                      >
-                        {articlesQuery.isFetchingNextPage && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        )}
-                        <span>Load more</span>
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </main>
+          {/* Desktop/tablet: the reader is always present and takes the remaining width. */}
+          {!isMobile && reader}
         </div>
 
-        {/* Right Panel: Reader OR Sources & Settings Drawer (Mutually Exclusive) */}
-        <AnimatePresence mode="wait">
-          {activeArticle && !drawerState && (
-            <motion.div
-              key="reader-panel"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 16 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="flex"
-            >
-              <ReaderPanel
-                article={activeArticle}
-                isLoadingBody={Boolean(
-                  openArticleId && !activeArticle.contentHtml && directArticleQuery.isLoading
-                )}
-                openLinksInNewTab={settings.openLinksInNewTab}
-                hasPrev={activeArticleIndex > 0}
-                hasNext={
-                  activeArticleIndex >= 0 && activeArticleIndex < navArticles.length - 1
-                }
-                onPrev={() => {
-                  if (activeArticleIndex > 0) {
-                    handleOpenArticle(navArticles[activeArticleIndex - 1]);
-                  }
-                }}
-                onNext={() => {
-                  if (
-                    activeArticleIndex >= 0 &&
-                    activeArticleIndex < navArticles.length - 1
-                  ) {
-                    handleOpenArticle(navArticles[activeArticleIndex + 1]);
-                  }
-                }}
-                onClose={handleCloseReader}
-                onToggleRead={handleToggleRead}
-                onToggleSave={handleToggleSave}
-              />
-            </motion.div>
-          )}
+        {/* Mobile: the reader is a full-screen view stacked over the list, so the list keeps
+            its scroll position, filters and selection when you go back. */}
+        {isMobile && activeArticle && <div className="fixed inset-0 z-30 flex">{reader}</div>}
 
-          {drawerState && (
-            <motion.div
-              key="settings-drawer"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 16 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="flex"
-            >
-              <SourcesSettingsDrawer
-                initialTab={drawerState.tab}
-                focusAddInput={drawerState.focusAdd}
-                sources={sources}
-                categories={categories}
-                settings={settings}
-                hasDemoSources={hasDemoSources}
-                onSourceDeleted={(deletedId) => {
-                  if (activeSourceId === deletedId) {
-                    updateParams((next) => {
-                      next.delete('source');
-                      next.delete('article');
-                    });
-                  }
-                }}
-                onClose={() => setDrawerState(null)}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {drawerState && (
+          <>
+            <div className="fixed inset-0 z-40 bg-black/50" onClick={() => setDrawerState(null)} aria-hidden="true" />
+            <SourcesSettingsDrawer
+              initialTab={drawerState.tab}
+              focusAddInput={drawerState.focusAdd}
+              sources={sources}
+              categories={categories}
+              settings={settings}
+              hasDemoSources={hasDemoSources}
+              onSourceDeleted={(deletedId) => {
+                if (activeSourceId === deletedId) {
+                  updateParams((next) => {
+                    next.delete('source');
+                    next.delete('article');
+                  });
+                }
+              }}
+              onClose={() => setDrawerState(null)}
+            />
+          </>
+        )}
 
         {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
         <OfflineBanner />

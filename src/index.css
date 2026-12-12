@@ -24,22 +24,31 @@
   --status-error-text: #be123c;
   --status-error-bg: rgba(244, 63, 94, 0.09);
   --status-error-border: rgba(225, 29, 72, 0.3);
+  /* Dashboard: fixed cyan highlight for selection, active feed and focus rings. */
+  --highlight: #0e7490;
+  --highlight-soft: rgba(14, 116, 144, 0.1);
+  --bg-rail: #eef1f6;
+  --reader-font-size: 1.0625rem;
   --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
 
 .dark {
-  --bg-canvas: #0b0b0f;
-  --bg-surface: #121218;
-  --bg-card: #16161d;
-  --bg-card-hover: #1b1b24;
-  --bg-elevated: #1e1e28;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --text-primary: #ededf2;
-  --text-secondary: #a4a4b2;
-  --text-muted: #8e8e9e;
+  /* Dark navy dashboard palette (matches the reference design). */
+  --bg-rail: #0a111e;
+  --bg-canvas: #0d1526;
+  --bg-surface: #101a2d;
+  --bg-card: #142036;
+  --bg-card-hover: #182640;
+  --bg-elevated: #1c2b47;
+  --border-subtle: rgba(148, 163, 184, 0.13);
+  --border-strong: rgba(148, 163, 184, 0.26);
+  --text-primary: #e5ebf4;
+  --text-secondary: #aab5c7;
+  --text-muted: #8d9ab0;
+  --highlight: #22d3ee;
+  --highlight-soft: rgba(34, 211, 238, 0.1);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --accent-border: color-mix(in srgb, var(--accent) 38%, transparent);
   --status-success-text: #6ee7b7;
@@ -88,14 +97,34 @@ h4,
   text-wrap: balance;
 }
 
-/* Reader prose typography */
+/* Visible keyboard focus everywhere (cyan ring), never on mouse click. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--highlight);
+  outline-offset: 2px;
+}
+
+/* Reader prose typography (size follows the reader's text-size control) */
 .feedline-prose {
   color: var(--text-primary);
   font-family: var(--font-body);
-  font-size: 1rem;
-  line-height: 1.7;
-  max-width: 65ch;
+  font-size: var(--reader-font-size);
+  line-height: 1.75;
   word-break: break-word;
+}
+
+/* Drop cap on the first paragraph, as in the reference reading column. */
+.feedline-dropcap > p:first-child::first-letter {
+  float: left;
+  font-family: var(--font-display);
+  font-size: 3.1em;
+  line-height: 0.9;
+  font-weight: 600;
+  margin: 0.08em 0.12em 0 0;
+  color: var(--text-primary);
+}
+
+.feedline-prose blockquote {
+  border-left: 3px solid var(--border-strong);
 }
 
 .feedline-prose > * + * {

@@ -47,6 +47,7 @@ export interface SourcesSettingsDrawerProps {
 
 const ACCENT_PRESETS = [
   { label: 'Violet', value: '#8B5CF6' },
+  { label: 'Cyan', value: '#0891B2' },
   { label: 'Indigo', value: '#6366F1' },
   { label: 'Emerald', value: '#10B981' },
   { label: 'Amber', value: '#F59E0B' },
@@ -305,7 +306,7 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
   return (
     <aside
       aria-label="Settings — Sources"
-      className="fixed inset-0 z-30 flex flex-col bg-[var(--bg-surface)] lg:static lg:z-auto lg:w-[360px] lg:shrink-0 lg:border-l lg:border-[var(--border-subtle)] xl:w-[380px]"
+      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-surface)] shadow-2xl md:inset-y-0 md:left-auto md:right-0 md:w-[400px] md:border-l md:border-[var(--border-subtle)]"
     >
       {/* Header matching reference image */}
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">

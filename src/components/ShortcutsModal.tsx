@@ -6,9 +6,10 @@ const SHORTCUTS = [
   { key: '/', label: 'Focus search bar' },
   { key: 'j', label: 'Select next article' },
   { key: 'k', label: 'Select previous article' },
+  { key: '↑ ↓', label: 'Move between rows in the list' },
   { key: 'Enter', label: 'Open selected article' },
   { key: 'r', label: 'Toggle read / unread' },
-  { key: 's', label: 'Toggle saved' },
+  { key: 's', label: 'Toggle starred' },
   { key: 'Esc', label: 'Close reader or drawer' },
   { key: '?', label: 'Show or hide this help' },
 ];
