@@ -803,23 +803,34 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
 
               <div>
                 <span className="block text-xs font-medium text-[var(--text-secondary)]">
-                  Default layout
+                  List density
                 </span>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--bg-canvas)] p-1">
-                  {(['grid', 'list', 'compact'] as ViewMode[]).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => handleUpdateSetting({ defaultView: mode })}
-                      className={`rounded-md py-1.5 text-xs font-medium capitalize transition-colors ${
-                        settings.defaultView === mode
-                          ? 'bg-[var(--bg-card)] text-[var(--text-primary)]'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
+                {/* 'grid' is a legacy value from the old card layout; it shows as Comfortable. */}
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--bg-canvas)] p-1">
+                  {([
+                    { mode: 'list', label: 'Comfortable' },
+                    { mode: 'compact', label: 'Compact' },
+                  ] as Array<{ mode: ViewMode; label: string }>).map(({ mode, label }) => {
+                    const active =
+                      mode === 'compact'
+                        ? settings.defaultView === 'compact'
+                        : settings.defaultView !== 'compact';
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleUpdateSetting({ defaultView: mode })}
+                        className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                          active
+                            ? 'bg-[var(--bg-card)] text-[var(--text-primary)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </section>
