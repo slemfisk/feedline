@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db.ts';
+import { buildFtsMatchQuery } from '../search.ts';
 import { asyncHandler, sendApiError } from './helpers.ts';
 import type { Article, PaginatedArticlesResponse } from '../../src/shared/types.ts';
 
@@ -188,12 +189,21 @@ function buildFilterConditions(params: {
   }
 
   if (params.q) {
-    // Improved: escape LIKE wildcards so searching "100%" or "snake_case" matches literally.
+    // Full-text index for article fields; LIKE for the (small) sources table so feed names
+    // and categories still match. Wildcards are escaped so "100%" matches literally.
     const like = `%${params.q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
-    clauses.push(
-      "(a.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR a.summary LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(a.author, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.category LIKE ? ESCAPE '\\' COLLATE NOCASE)"
-    );
-    values.push(like, like, like, like, like);
+    const sourceMatch =
+      "s.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.category LIKE ? ESCAPE '\\' COLLATE NOCASE";
+    const ftsQuery = buildFtsMatchQuery(params.q);
+    if (ftsQuery) {
+      clauses.push(
+        `(a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) OR ${sourceMatch})`
+      );
+      values.push(ftsQuery, like, like);
+    } else {
+      clauses.push(`(a.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR ${sourceMatch})`);
+      values.push(like, like, like);
+    }
   }
 
   return { clauses, values };

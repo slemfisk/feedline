@@ -13,6 +13,8 @@ process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 let db: Database.Database;
 let closeDb: () => void;
 let upsertParsedArticles: typeof import('../server/feeds/refresh.ts').upsertParsedArticles;
+let buildFtsMatchQuery: typeof import('../server/search.ts').buildFtsMatchQuery;
+let stripHtmlForIndex: typeof import('../server/search.ts').stripHtmlForIndex;
 
 const SOURCE_ID = 'src-test';
 
@@ -35,6 +37,7 @@ function item(overrides: Partial<ParsedFeedItem> = {}): ParsedFeedItem {
 before(async () => {
   const dbModule = await import('../server/db.ts');
   ({ upsertParsedArticles } = await import('../server/feeds/refresh.ts'));
+  ({ buildFtsMatchQuery, stripHtmlForIndex } = await import('../server/search.ts'));
   db = dbModule.getDb();
   closeDb = dbModule.closeDb;
   const now = new Date().toISOString();
@@ -50,9 +53,9 @@ after(() => {
 });
 
 describe('migrations', () => {
-  it('applies v1 and v2', () => {
+  it('applies all migrations in order', () => {
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
-    assert.deepEqual(versions, [1, 2]);
+    assert.deepEqual(versions, [1, 2, 3, 4]);
   });
 });
 
@@ -96,5 +99,73 @@ describe('upsertParsedArticles', () => {
     upsertParsedArticles(db, SOURCE_ID, many, 20);
     const { n } = db.prepare('SELECT COUNT(*) AS n FROM articles WHERE source_id = ? AND is_saved = 0').get(SOURCE_ID) as { n: number };
     assert.equal(n, 20);
+  });
+});
+
+describe('full-text search index', () => {
+  const search = (q: string) => {
+    const match = buildFtsMatchQuery(q);
+    assert.ok(match);
+    return (
+      db
+        .prepare(
+          'SELECT a.dedup_key AS k FROM articles a WHERE a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) ORDER BY k'
+        )
+        .all(match) as Array<{ k: string }>
+    ).map((r) => r.k);
+  };
+
+  it('indexes article bodies as plain text, with prefix and diacritic-insensitive matching', () => {
+    upsertParsedArticles(
+      db,
+      SOURCE_ID,
+      [
+        item({
+          dedupKey: 'guid:fts1',
+          guid: 'fts1',
+          title: 'Release notes',
+          contentHtml: '<p class="lead">Tuning the <strong>Café</strong> database engine &amp; friends</p>',
+        }),
+      ],
+      100
+    );
+    assert.deepEqual(search('cafe datab'), ['guid:fts1']);
+    // HTML tag and attribute names are not indexed.
+    assert.deepEqual(search('lead'), []);
+    assert.deepEqual(search('strong'), []);
+  });
+
+  it('follows title updates and deletions', () => {
+    upsertParsedArticles(db, SOURCE_ID, [item({ dedupKey: 'guid:fts1', guid: 'fts1', title: 'Quantum update' })], 100);
+    assert.deepEqual(search('quantum'), ['guid:fts1']);
+    assert.deepEqual(search('release'), []);
+
+    db.prepare("DELETE FROM articles WHERE dedup_key = 'guid:fts1'").run();
+    assert.deepEqual(search('quantum'), []);
+  });
+
+  it('does not reindex on read-state changes', () => {
+    const before = (db.prepare('SELECT COUNT(*) AS n FROM articles_fts').get() as { n: number }).n;
+    db.prepare('UPDATE articles SET is_read = 1 - is_read').run();
+    const afterCount = (db.prepare('SELECT COUNT(*) AS n FROM articles_fts').get() as { n: number }).n;
+    assert.equal(afterCount, before);
+  });
+});
+
+describe('buildFtsMatchQuery', () => {
+  it('quotes each word as a prefix term', () => {
+    assert.equal(buildFtsMatchQuery('snake_case 100%'), '"snake"* "case"* "100"*');
+  });
+  it('neutralizes FTS syntax in user input', () => {
+    assert.equal(buildFtsMatchQuery('title:foo OR "bar'), '"title"* "foo"* "OR"* "bar"*');
+  });
+  it('returns null when there are no words', () => {
+    assert.equal(buildFtsMatchQuery('%%% ---'), null);
+  });
+});
+
+describe('stripHtmlForIndex', () => {
+  it('drops tags, scripts and decodes entities', () => {
+    assert.equal(stripHtmlForIndex('<style>p{}</style><p>A&nbsp;&amp;&#39;B</p><br>C'), "A &'B C");
   });
 });

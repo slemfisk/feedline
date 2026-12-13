@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { getSettingsRow } from '../db.ts';
-import { FeedFetchError, safeFetchText } from '../security/ssrf.ts';
+import { FeedFetchError, safeFetchText, type ConditionalHeaders } from '../security/ssrf.ts';
 import { parseFeedContent, type ParsedFeedItem } from './parser.ts';
 import type { BatchRefreshResponse, RefreshResult } from '../../src/shared/types.ts';
 
@@ -11,6 +11,9 @@ interface CachedFeedResponse {
   finalUrl: string;
   cachedAt: number;
   byteSize: number;
+  notModified: boolean;
+  etag: string | null;
+  lastModified: string | null;
 }
 
 const FEED_CACHE_TTL_MS = 60_000;
@@ -62,6 +65,8 @@ interface SourceRow {
   refresh_interval_minutes: number;
   last_fetched_at: string | null;
   is_demo: number;
+  http_etag: string | null;
+  http_last_modified: string | null;
 }
 
 export function upsertParsedArticles(
@@ -161,7 +166,10 @@ export function upsertParsedArticles(
   return { addedCount, updatedCount };
 }
 
-async function fetchWithRetry(feedUrl: string): Promise<CachedFeedResponse> {
+async function fetchWithRetry(
+  feedUrl: string,
+  conditional: ConditionalHeaders = {}
+): Promise<CachedFeedResponse> {
   const now = Date.now();
   const cached = responseCache.get(feedUrl);
   if (cached && now - cached.cachedAt < FEED_CACHE_TTL_MS) {
@@ -180,15 +188,19 @@ async function fetchWithRetry(feedUrl: string): Promise<CachedFeedResponse> {
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await safeFetchText(feedUrl);
+      const res = await safeFetchText(feedUrl, undefined, conditional);
       const entry: CachedFeedResponse = {
         body: res.body,
         contentType: res.contentType,
         finalUrl: res.finalUrl,
         cachedAt: Date.now(),
         byteSize: Buffer.byteLength(res.body, 'utf8'),
+        notModified: res.notModified,
+        etag: res.etag,
+        lastModified: res.lastModified,
       };
-      setCachedResponse(feedUrl, entry);
+      // A 304 has no body worth caching.
+      if (!res.notModified) setCachedResponse(feedUrl, entry);
       return entry;
     } catch (err) {
       lastError = err;
@@ -210,7 +222,7 @@ export async function refreshSingleSource(
 ): Promise<RefreshResult> {
   const source = db
     .prepare(
-      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo FROM sources WHERE id = ?'
+      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo, http_etag, http_last_modified FROM sources WHERE id = ?'
     )
     .get(sourceId) as SourceRow | undefined;
 
@@ -246,7 +258,27 @@ export async function refreshSingleSource(
   const nowIso = new Date().toISOString();
 
   try {
-    const fetched = await fetchWithRetry(source.feed_url);
+    const fetched = await fetchWithRetry(source.feed_url, {
+      etag: source.http_etag,
+      lastModified: source.http_last_modified,
+    });
+
+    if (fetched.notModified) {
+      // Feed unchanged since the last successful fetch: nothing to parse or store.
+      db.prepare(
+        `UPDATE sources SET last_fetched_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`
+      ).run(nowIso, nowIso, source.id);
+      return {
+        sourceId: source.id,
+        title: source.title,
+        status: 'unchanged',
+        addedCount: 0,
+        updatedCount: 0,
+        error: null,
+        fetchedAt: nowIso,
+      };
+    }
+
     const parsed = await parseFeedContent(fetched.body, fetched.contentType, fetched.finalUrl);
     const settings = getSettingsRow(db);
 
@@ -261,9 +293,10 @@ export async function refreshSingleSource(
       `UPDATE sources
        SET last_fetched_at = ?, last_error = NULL,
            favicon_url = COALESCE(favicon_url, ?),
+           http_etag = ?, http_last_modified = ?,
            updated_at = ?
        WHERE id = ?`
-    ).run(nowIso, parsed.faviconUrl, nowIso, source.id);
+    ).run(nowIso, parsed.faviconUrl, fetched.etag, fetched.lastModified, nowIso, source.id);
 
     return {
       sourceId: source.id,
@@ -306,7 +339,7 @@ export async function refreshBatchSources(
 ): Promise<BatchRefreshResponse> {
   const sources = db
     .prepare(
-      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo FROM sources WHERE enabled = 1'
+      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo, http_etag, http_last_modified FROM sources WHERE enabled = 1'
     )
     .all() as SourceRow[];
 

@@ -262,6 +262,21 @@ export interface SafeFetchResult {
   status: number;
   contentType: string;
   body: string;
+  /** True when the server answered 304 to a conditional request; body is empty. */
+  notModified: boolean;
+  etag: string | null;
+  lastModified: string | null;
+}
+
+/** HTTP cache validators from a previous response, sent back as a conditional GET. */
+export interface ConditionalHeaders {
+  etag?: string | null;
+  lastModified?: string | null;
+}
+
+function firstHeader(value: string | string[] | undefined): string | null {
+  const v = Array.isArray(value) ? value[0] : value;
+  return v && v.trim() ? v.trim() : null;
 }
 
 interface RawHttpHopResult {
@@ -274,7 +289,8 @@ function requestWithPinnedIps(
   url: URL,
   pinnedAddresses: ResolvedAddress[],
   acceptHeader: string,
-  timeoutMs: number
+  timeoutMs: number,
+  extraHeaders: Record<string, string> = {}
 ): Promise<RawHttpHopResult> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -314,6 +330,7 @@ function requestWithPinnedIps(
         'User-Agent': config.userAgent,
         Accept: acceptHeader,
         'Accept-Encoding': 'gzip, deflate, br',
+        ...extraHeaders,
       },
       lookup: pinnedLookup,
       ...(isHttps ? { servername: url.hostname } : {}),
@@ -420,10 +437,16 @@ function requestWithPinnedIps(
 
 export async function safeFetchText(
   initialUrl: string,
-  acceptHeader = 'application/rss+xml, application/atom+xml, application/feed+json, application/json, application/xml, text/xml, text/html;q=0.8, */*;q=0.5'
+  acceptHeader = 'application/rss+xml, application/atom+xml, application/feed+json, application/json, application/xml, text/xml, text/html;q=0.8, */*;q=0.5',
+  conditional: ConditionalHeaders = {}
 ): Promise<SafeFetchResult> {
   let currentUrl = normalizeHttpUrl(initialUrl);
   const startedAt = Date.now();
+
+  // Conditional GET: lets unchanged feeds answer 304 with no body instead of the full feed.
+  const conditionalHeaders: Record<string, string> = {};
+  if (conditional.etag) conditionalHeaders['If-None-Match'] = conditional.etag;
+  if (conditional.lastModified) conditionalHeaders['If-Modified-Since'] = conditional.lastModified;
 
   for (let hop = 0; hop <= config.maxRedirects; hop++) {
     const pinnedAddresses = await assertSafePublicUrl(currentUrl);
@@ -435,8 +458,22 @@ export async function safeFetchText(
       currentUrl,
       pinnedAddresses,
       acceptHeader,
-      remainingMs
+      remainingMs,
+      conditionalHeaders
     );
+
+    if (response.status === 304) {
+      return {
+        finalUrl: currentUrl.toString(),
+        status: 304,
+        contentType: '',
+        body: '',
+        notModified: true,
+        etag: firstHeader(response.headers.etag) ?? conditional.etag ?? null,
+        lastModified:
+          firstHeader(response.headers['last-modified']) ?? conditional.lastModified ?? null,
+      };
+    }
 
     if (response.status >= 300 && response.status < 400) {
       const locationHeader = response.headers.location;
@@ -490,6 +527,9 @@ export async function safeFetchText(
       status: response.status,
       contentType,
       body: response.body,
+      notModified: false,
+      etag: firstHeader(response.headers.etag),
+      lastModified: firstHeader(response.headers['last-modified']),
     };
   }
 

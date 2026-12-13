@@ -57,6 +57,8 @@ npm start
 
 - **Feed discovery:** Paste either a website URL (auto-discovers `<link rel="alternate">` feeds and common feed paths) or a direct RSS, Atom, or JSON Feed URL.
 - **SSRF & HTML safety:** All external feed fetches happen strictly on the backend with DNS/IP range checks, redirect re-validation, timeouts, and size caps. Feed HTML is sanitized with an allowlist on the server before storage and re-checked in the reader boundary.
+- **Search:** Full-text search (SQLite FTS5) across titles, summaries, authors and article bodies, plus feed names and categories. Every word must match; words also match as prefixes (`sql` finds `SQLite`), and accents are ignored.
+- **Efficient refresh:** Feeds are re-fetched with conditional requests (`ETag` / `Last-Modified`), so unchanged feeds answer `304 Not Modified` with no body.
 - **OPML:** Import `.opml` / `.xml` subscription files or export your subscriptions as OPML 2.0 from **Settings — Sources → Preferences & OPML**.
 - **Demo content:** First launch seeds 6 offline demo sources across AI, Music Tech, Web Dev, Design, Tech News, and Open Source. Demo sources are clearly labeled and can be removed at any time from **Settings — Sources → Preferences & OPML → Data Maintenance**.
 - **Database location:** State persists in SQLite at `DATABASE_PATH` (default `./data/feedline.db`) with WAL mode enabled. Parent directories are created automatically on startup. The `data/` folder is git-ignored, so your reading state stays local; back it up by copying `feedline.db` while the app is stopped.

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.ts';
 import { decodeSanitizerEntities } from './security/sanitize.ts';
+import { CREATE_SEARCH_INDEX_SQL, rebuildSearchIndex, registerSearchFunctions } from './search.ts';
 import type { Settings } from '../src/shared/types.ts';
 
 let dbInstance: Database.Database | null = null;
@@ -18,6 +19,8 @@ export function getDb(): Database.Database {
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
 
+  // Before migrations: the search-index triggers call strip_html().
+  registerSearchFunctions(db);
   runMigrations(db);
   ensureDefaultSettings(db);
 
@@ -152,6 +155,34 @@ function runMigrations(db: Database.Database): void {
       );
     });
     migrateV2();
+  }
+
+  if (!applied.has(3)) {
+    // HTTP cache validators per source, so scheduled refreshes can use conditional GETs.
+    const migrateV3 = db.transaction(() => {
+      db.exec(`
+        ALTER TABLE sources ADD COLUMN http_etag TEXT;
+        ALTER TABLE sources ADD COLUMN http_last_modified TEXT;
+      `);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
+        3,
+        new Date().toISOString()
+      );
+    });
+    migrateV3();
+  }
+
+  if (!applied.has(4)) {
+    // Full-text search index (FTS5) over title, summary, author and article body.
+    const migrateV4 = db.transaction(() => {
+      db.exec(CREATE_SEARCH_INDEX_SQL);
+      rebuildSearchIndex(db);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
+        4,
+        new Date().toISOString()
+      );
+    });
+    migrateV4();
   }
 }
 
