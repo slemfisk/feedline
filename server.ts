@@ -12,6 +12,7 @@ import { handleRouteError, sendApiError } from './server/routes/helpers.ts';
 import { opmlRouter } from './server/routes/opml.ts';
 import { settingsRouter } from './server/routes/settings.ts';
 import { starterPacksRouter } from './server/routes/starterPacks.ts';
+import { pruneOldArticles } from './server/retention.ts';
 import { seedDemoDataIfFirstLaunch } from './server/seed.ts';
 
 function createSlidingWindowRateLimiter(maxRequests: number, windowMs: number): RequestHandler {
@@ -53,6 +54,17 @@ async function bootstrap(): Promise<void> {
   const db = getDb();
   seedDemoDataIfFirstLaunch(db);
   const refreshInterval = startRefreshScheduler(db);
+  // Age-based retention: once at startup, then hourly.
+  const runRetention = () => {
+    try {
+      pruneOldArticles(db);
+    } catch (err) {
+      console.error('Article retention pass failed:', err);
+    }
+  };
+  runRetention();
+  const retentionInterval = setInterval(runRetention, 60 * 60_000);
+  retentionInterval.unref();
 
   const app = express();
   app.disable('x-powered-by');
@@ -161,6 +173,7 @@ async function bootstrap(): Promise<void> {
     shuttingDown = true;
     console.log(`Received ${signal}, shutting down Feedline cleanly...`);
     clearInterval(refreshInterval);
+    clearInterval(retentionInterval);
     httpServer.close(() => {
       closeDb();
       process.exit(0);

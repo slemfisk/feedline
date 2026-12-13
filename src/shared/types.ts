@@ -59,6 +59,8 @@ export interface Settings {
   hideReadArticles: boolean;
   maxArticlesPerSource: number;
   accentColor: string;
+  /** Remove unstarred articles older than this many days; 0 keeps them forever. */
+  keepArticlesDays: number;
 }
 
 export interface ApiErrorPayload {

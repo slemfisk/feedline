@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { getSettingsRow } from '../db.ts';
+import { retentionCutoffIso } from '../retention.ts';
 import { FeedFetchError, safeFetchText, type ConditionalHeaders } from '../security/ssrf.ts';
 import { parseFeedContent, type ParsedFeedItem } from './parser.ts';
 import type { BatchRefreshResponse, RefreshResult } from '../../src/shared/types.ts';
@@ -89,8 +90,15 @@ export function upsertParsedArticles(
   db: Database.Database,
   sourceId: string,
   items: ParsedFeedItem[],
-  maxArticlesPerSource: number
+  maxArticlesPerSource: number,
+  keepArticlesDays: number = getSettingsRow(db).keepArticlesDays
 ): { addedCount: number; updatedCount: number } {
+  // Items older than the retention window, or deliberately removed (tombstoned), are not
+  // inserted again; otherwise they would reappear as new unread articles on every refresh.
+  const cutoffIso = retentionCutoffIso(keepArticlesDays);
+  const isTombstoned = db.prepare(
+    'SELECT 1 FROM article_tombstones WHERE source_id = ? AND dedup_key = ?'
+  );
   const nowIso = new Date().toISOString();
   let addedCount = 0;
   let updatedCount = 0;
@@ -157,6 +165,8 @@ export function upsertParsedArticles(
         });
         updatedCount += changes;
       } else {
+        if (cutoffIso && item.hasPublishedDate && item.publishedAt < cutoffIso) continue;
+        if (isTombstoned.get(sourceId, item.dedupKey)) continue;
         insertStmt.run(
           crypto.randomUUID(),
           sourceId,

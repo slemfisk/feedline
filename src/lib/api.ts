@@ -271,7 +271,7 @@ export const api = {
     }),
 
   runMaintenance: (
-    action: 'remove_demo' | 'clear_read' | 'clear_all' | 'restore_demo'
+    action: 'remove_demo' | 'clear_read' | 'clear_all' | 'restore_demo' | 'compact'
   ): Promise<{ action: string; affectedCount: number }> =>
     requestJson('/api/settings/maintenance', {
       method: 'POST',

@@ -15,6 +15,7 @@ let closeDb: () => void;
 let upsertParsedArticles: typeof import('../server/feeds/refresh.ts').upsertParsedArticles;
 let refreshSingleSource: typeof import('../server/feeds/refresh.ts').refreshSingleSource;
 let nextRefreshDelayMs: typeof import('../server/feeds/refresh.ts').nextRefreshDelayMs;
+let retention: typeof import('../server/retention.ts');
 let buildFtsMatchQuery: typeof import('../server/search.ts').buildFtsMatchQuery;
 let stripHtmlForIndex: typeof import('../server/search.ts').stripHtmlForIndex;
 
@@ -42,6 +43,7 @@ before(async () => {
     '../server/feeds/refresh.ts'
   ));
   ({ buildFtsMatchQuery, stripHtmlForIndex } = await import('../server/search.ts'));
+  retention = await import('../server/retention.ts');
   db = dbModule.getDb();
   closeDb = dbModule.closeDb;
   const now = new Date().toISOString();
@@ -59,7 +61,7 @@ after(() => {
 describe('migrations', () => {
   it('applies all migrations in order', () => {
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7]);
   });
 });
 
@@ -216,5 +218,68 @@ describe('nextRefreshDelayMs', () => {
   });
   it('never shortens an interval longer than the cap', () => {
     assert.equal(nextRefreshDelayMs(1440, 5), 24 * hour);
+  });
+});
+
+describe('retention and tombstones', () => {
+  const SRC = 'src-ret';
+  const daysAgo = (d: number) => new Date(Date.now() - d * 24 * 60 * 60_000).toISOString();
+  const keys = () =>
+    (db.prepare('SELECT dedup_key AS k FROM articles WHERE source_id = ? ORDER BY k').all(SRC) as Array<{ k: string }>).map((r) => r.k);
+
+  before(() => {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO sources (id, title, url, feed_url, site_url, created_at, updated_at)
+       VALUES (?, 'Ret', 'https://ret.example/feed', 'https://ret.example/feed', 'https://ret.example', ?, ?)`
+    ).run(SRC, now, now);
+  });
+
+  it('prunes unstarred articles older than the window and keeps starred ones', () => {
+    retention.deleteArticlesWithTombstones(db, 'source_id = ?', [SRC]);
+    db.prepare('DELETE FROM article_tombstones WHERE source_id = ?').run(SRC);
+    upsertParsedArticles(
+      db,
+      SRC,
+      [
+        item({ dedupKey: 'r:new', guid: 'r:new', publishedAt: daysAgo(1) }),
+        item({ dedupKey: 'r:old', guid: 'r:old', publishedAt: daysAgo(40) }),
+        item({ dedupKey: 'r:oldstar', guid: 'r:oldstar', publishedAt: daysAgo(40) }),
+      ],
+      100,
+      0
+    );
+    db.prepare("UPDATE articles SET is_saved = 1 WHERE dedup_key = 'r:oldstar'").run();
+    db.prepare('UPDATE settings SET keep_articles_days = 30 WHERE id = 1').run();
+
+    assert.ok(retention.pruneOldArticles(db) >= 1);
+    assert.deepEqual(keys(), ['r:new', 'r:oldstar']);
+  });
+
+  it('does not re-add pruned or too-old items on the next refresh', () => {
+    const res = upsertParsedArticles(db, SRC, [
+      item({ dedupKey: 'r:old', guid: 'r:old', publishedAt: daysAgo(40) }),
+      item({ dedupKey: 'r:older', guid: 'r:older', publishedAt: daysAgo(50) }),
+    ], 100);
+    assert.equal(res.addedCount, 0);
+    assert.deepEqual(keys(), ['r:new', 'r:oldstar']);
+    db.prepare('UPDATE settings SET keep_articles_days = 0 WHERE id = 1').run();
+  });
+
+  it('keeps removed read articles from coming back as unread', () => {
+    db.prepare("UPDATE articles SET is_read = 1 WHERE dedup_key = 'r:new'").run();
+    retention.deleteArticlesWithTombstones(db, 'is_read = 1 AND is_saved = 0 AND source_id = ?', [SRC]);
+    const res = upsertParsedArticles(db, SRC, [item({ dedupKey: 'r:new', guid: 'r:new', publishedAt: daysAgo(1) })], 100);
+    assert.equal(res.addedCount, 0);
+    assert.deepEqual(keys(), ['r:oldstar']);
+  });
+
+  it('keeps search working after compacting', () => {
+    upsertParsedArticles(db, SRC, [item({ dedupKey: 'r:zeppelin', guid: 'r:zeppelin', title: 'Zeppelin weekly', publishedAt: daysAgo(2) })], 100);
+    retention.compactDatabase(db);
+    const rows = db
+      .prepare('SELECT a.dedup_key AS k FROM articles a WHERE a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?)')
+      .all(buildFtsMatchQuery('zeppelin')) as Array<{ k: string }>;
+    assert.deepEqual(rows.map((r) => r.k), ['r:zeppelin']);
   });
 });

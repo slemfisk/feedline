@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
   Download,
   Edit3,
@@ -273,7 +274,7 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
   };
 
   const handleRunMaintenance = async (
-    action: 'remove_demo' | 'clear_read' | 'clear_all' | 'restore_demo'
+    action: 'remove_demo' | 'clear_read' | 'clear_all' | 'restore_demo' | 'compact'
   ) => {
     setMaintenanceMessage(null);
     setActionError(null);
@@ -287,6 +288,13 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
         setMaintenanceMessage('Restored built-in demo sources.');
       } else if (action === 'clear_read') {
         setMaintenanceMessage(`Removed ${res.affectedCount} read articles (saved kept).`);
+      } else if (action === 'compact') {
+        const mb = res.affectedCount / (1024 * 1024);
+        setMaintenanceMessage(
+          res.affectedCount > 0
+            ? `Database compacted: freed ${mb >= 0.1 ? `${mb.toFixed(1)} MB` : `${Math.round(res.affectedCount / 1024)} KB`}.`
+            : 'Database is already compact.'
+        );
       } else {
         setMaintenanceMessage(`Removed ${res.affectedCount} non-saved articles.`);
       }
@@ -900,6 +908,38 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
                   </select>
                 </div>
               </div>
+
+              <div>
+                <label
+                  htmlFor="settings-keep-days"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  Keep articles
+                </label>
+                <select
+                  id="settings-keep-days"
+                  aria-describedby="settings-keep-days-hint"
+                  value={settings.keepArticlesDays}
+                  onChange={(e) => handleUpdateSetting({ keepArticlesDays: Number(e.target.value) })}
+                  className="mt-1 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 text-xs text-[var(--text-primary)]"
+                >
+                  {[
+                    { value: 0, label: 'Forever' },
+                    { value: 7, label: '1 week' },
+                    { value: 14, label: '2 weeks' },
+                    { value: 30, label: '30 days' },
+                    { value: 90, label: '90 days' },
+                    { value: 365, label: '1 year' },
+                  ].map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <p id="settings-keep-days-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Older articles are removed automatically. Starred articles are always kept.
+                </p>
+              </div>
             </section>
 
             {/* OPML Import & Export */}
@@ -1060,6 +1100,17 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
 
                 <button
                   type="button"
+                  onClick={() => void handleRunMaintenance('compact')}
+                  disabled={maintenance.isPending}
+                  title="Reclaim disk space left by removed articles"
+                  className="flex h-9 w-full items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 text-xs text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                >
+                  <span>Compact database</span>
+                  <Archive className="h-3.5 w-3.5" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setConfirmAction('clear_all')}
                   className="flex h-9 w-full items-center justify-between rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 text-xs text-[var(--status-error-text)] hover:opacity-90"
                 >
@@ -1074,7 +1125,7 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
                     {confirmAction === 'remove_demo'
                       ? 'This will remove all built-in demo sources and demo articles. Your added subscriptions will stay.'
                       : confirmAction === 'clear_read'
-                        ? 'This will delete all read articles from local storage while keeping your saved articles.'
+                        ? "This will delete all read articles from local storage while keeping your saved articles. They won't come back on the next refresh."
                         : 'This will delete all stored articles across every source (saved articles are preserved).'}
                   </p>
                   <div className="mt-2.5 flex justify-end gap-2">

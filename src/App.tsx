@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: Settings = {
   hideReadArticles: false,
   maxArticlesPerSource: 100,
   accentColor: '#8B5CF6',
+  keepArticlesDays: 0,
 };
 
 const SIDEBAR_KEY = 'feedline.sidebarOpen';

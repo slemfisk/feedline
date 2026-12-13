@@ -243,6 +243,28 @@ function runMigrations(db: Database.Database): void {
     });
     migrateV6();
   }
+
+  if (!applied.has(7)) {
+    // Age-based retention setting, and tombstones so deliberately removed articles are not
+    // re-added by the next refresh while the feed still lists them.
+    const migrateV7 = db.transaction(() => {
+      db.exec(`
+        ALTER TABLE settings ADD COLUMN keep_articles_days INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE IF NOT EXISTS article_tombstones (
+          source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+          dedup_key TEXT NOT NULL,
+          deleted_at TEXT NOT NULL,
+          PRIMARY KEY (source_id, dedup_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_tombstones_deleted_at ON article_tombstones(deleted_at);
+      `);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
+        7,
+        new Date().toISOString()
+      );
+    });
+    migrateV7();
+  }
 }
 
 function ensureDefaultSettings(db: Database.Database): void {
@@ -267,6 +289,7 @@ export function getSettingsRow(db: Database.Database): Settings {
     hide_read_articles: number;
     max_articles_per_source: number;
     accent_color: string;
+    keep_articles_days: number;
   };
 
   return {
@@ -277,5 +300,6 @@ export function getSettingsRow(db: Database.Database): Settings {
     hideReadArticles: Boolean(row.hide_read_articles),
     maxArticlesPerSource: row.max_articles_per_source,
     accentColor: row.accent_color,
+    keepArticlesDays: Number(row.keep_articles_days || 0),
   };
 }

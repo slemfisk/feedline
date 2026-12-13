@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { getDb, getSettingsRow } from '../db.ts';
+import { compactDatabase, deleteArticlesWithTombstones, pruneOldArticles } from '../retention.ts';
 import { seedDemoRecords } from '../seed.ts';
 import { asyncHandler } from './helpers.ts';
 
@@ -11,6 +12,7 @@ const patchSettingsSchema = z.object({
   openLinksInNewTab: z.boolean().optional(),
   hideReadArticles: z.boolean().optional(),
   maxArticlesPerSource: z.number().int().min(20).max(500).optional(),
+  keepArticlesDays: z.number().int().min(0).max(3650).optional(),
   accentColor: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, 'Accent color must be a valid hex code.')
@@ -19,7 +21,7 @@ const patchSettingsSchema = z.object({
 
 const maintenanceSchema = z.object({
   confirm: z.literal(true),
-  action: z.enum(['remove_demo', 'clear_read', 'clear_all', 'restore_demo']),
+  action: z.enum(['remove_demo', 'clear_read', 'clear_all', 'restore_demo', 'compact']),
 });
 
 export const settingsRouter = Router();
@@ -69,12 +71,19 @@ settingsRouter.patch(
       updates.push('accent_color = ?');
       values.push(input.accentColor);
     }
+    if (input.keepArticlesDays !== undefined) {
+      updates.push('keep_articles_days = ?');
+      values.push(input.keepArticlesDays);
+    }
 
     if (updates.length > 0) {
       updates.push('updated_at = ?');
       values.push(new Date().toISOString());
       db.prepare(`UPDATE settings SET ${updates.join(', ')} WHERE id = 1`).run(...values);
     }
+
+    // Apply a shorter retention window right away rather than at the next hourly pass.
+    if (input.keepArticlesDays !== undefined) pruneOldArticles(db);
 
     res.json({ settings: getSettingsRow(db) });
   })
@@ -106,14 +115,19 @@ settingsRouter.post(
     }
 
     if (action === 'clear_read') {
-      const deleted = db
-        .prepare('DELETE FROM articles WHERE is_read = 1 AND is_saved = 0')
-        .run().changes;
+      // Tombstoned so the next refresh doesn't re-add them as unread.
+      const deleted = deleteArticlesWithTombstones(db, 'is_read = 1 AND is_saved = 0');
       res.json({ action, affectedCount: deleted });
       return;
     }
 
-    const deleted = db.prepare('DELETE FROM articles WHERE is_saved = 0').run().changes;
+    if (action === 'compact') {
+      const { beforeBytes, afterBytes } = compactDatabase(db);
+      res.json({ action, affectedCount: Math.max(0, beforeBytes - afterBytes) });
+      return;
+    }
+
+    const deleted = deleteArticlesWithTombstones(db, 'is_saved = 0');
     res.json({ action, affectedCount: deleted });
   })
 );
