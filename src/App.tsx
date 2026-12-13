@@ -8,6 +8,7 @@ import { IconRail } from './components/IconRail';
 import { OfflineBanner } from './components/OfflineBanner';
 import { ReaderPanel } from './components/ReaderPanel';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { WelcomeTour, hasSeenTour } from './components/WelcomeTour';
 import { Sidebar } from './components/Sidebar';
 import {
   SourcesSettingsDrawer,
@@ -83,6 +84,8 @@ export default function App() {
     showStarterPacks?: boolean;
   } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Welcome tour: shown once; waits for the first data load so targets have real content.
+  const [tourOpen, setTourOpen] = useState(false);
   const [keyboardFocusedId, setKeyboardFocusedId] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<{
     type: 'info' | 'error';
@@ -501,8 +504,8 @@ export default function App() {
         return;
       }
 
-      // Shortcuts are off while typing or while a dialog/drawer has focus.
-      if (isEditableElement(e.target) || drawerState || shortcutsOpen) return;
+      // Shortcuts are off while typing or while a dialog/drawer/tour has focus.
+      if (isEditableElement(e.target) || drawerState || shortcutsOpen || tourOpen) return;
 
       if (e.key === '/') {
         e.preventDefault();
@@ -574,9 +577,21 @@ export default function App() {
     overlaySidebarOpen,
     openArticleId,
     shortcutsOpen,
+    tourOpen,
   ]);
 
   const sources = feedsQuery.data?.sources ?? [];
+
+  // First launch: start the welcome tour once feeds and articles have loaded, so every
+  // spotlight has real content. Not shown over a deep link to an article.
+  const firstLoadDone = feedsQuery.isSuccess && !articlesQuery.isLoading;
+  useEffect(() => {
+    if (!firstLoadDone || hasSeenTour() || openArticleId) return;
+    const timer = window.setTimeout(() => setTourOpen(true), 500);
+    return () => window.clearTimeout(timer);
+    // Only on the first completed load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstLoadDone]);
   const categories = (feedsQuery.data?.categories ?? []).map((c) => c.name);
   const failedSources = sources.filter((s) => Boolean(s.lastError));
   const hasDemoSources = feedsQuery.data?.totals.hasDemoSources ?? false;
@@ -736,7 +751,7 @@ export default function App() {
 
         {/* Desktop: docked feed sidebar */}
         {isWide && dockedSidebarOpen && (
-          <aside className="w-[236px] shrink-0 border-r border-[var(--border-subtle)]">{sidebar}</aside>
+          <aside data-tour="feeds" className="w-[236px] shrink-0 border-r border-[var(--border-subtle)]">{sidebar}</aside>
         )}
 
         {/* Tablet: overlay beside the rail. Mobile: a full-screen "Feeds" view. */}
@@ -750,7 +765,7 @@ export default function App() {
         )}
 
         <div className="flex min-w-0 flex-1">
-          <div className={isMobile ? 'w-full' : 'w-[clamp(320px,33vw,460px)] shrink-0'}>
+          <div data-tour="list" className={isMobile ? 'w-full' : 'w-[clamp(320px,33vw,460px)] shrink-0'}>
             <ArticleList
               title={listTitle}
               totalCount={totalMatching}
@@ -835,7 +850,24 @@ export default function App() {
           </>
         )}
 
-        {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+        {shortcutsOpen && (
+          <ShortcutsModal
+            onClose={() => setShortcutsOpen(false)}
+            onStartTour={() => {
+              setShortcutsOpen(false);
+              setDrawerState(null);
+              setTourOpen(true);
+            }}
+          />
+        )}
+        {tourOpen && (
+          <WelcomeTour
+            onClose={() => setTourOpen(false)}
+            onPickStarterPacks={
+              sources.some((s) => !s.isDemo) ? undefined : () => handleOpenDrawer('sources', false, true)
+            }
+          />
+        )}
         <OfflineBanner />
       </div>
     </MotionConfig>

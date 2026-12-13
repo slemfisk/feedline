@@ -153,6 +153,7 @@ export const ArticleList: React.FC<ArticleListProps> = (props) => {
           {onBack && (
             <button
               type="button"
+              data-tour="feeds-button"
               onClick={onBack}
               aria-label="Back to feeds"
               className="-ml-1 flex h-9 shrink-0 items-center gap-0.5 rounded-lg pr-2 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
@@ -202,7 +203,7 @@ export const ArticleList: React.FC<ArticleListProps> = (props) => {
           </div>
         </div>
 
-        <div className="relative mt-2.5">
+        <div className="relative mt-2.5" data-tour="search">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
           <input
             ref={searchInputRef}

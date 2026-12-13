@@ -48,8 +48,11 @@ function RailButton({
   disabled,
   children,
   pressed,
+  tourId,
 }: {
   label: string;
+  /** Anchor for the welcome tour (data-tour attribute). */
+  tourId?: string;
   shortcut?: string;
   active?: boolean;
   pressed?: boolean;
@@ -65,6 +68,7 @@ function RailButton({
       aria-label={label}
       aria-current={active ? 'page' : undefined}
       aria-pressed={pressed}
+      data-tour={tourId}
       title={shortcut ? `${label} (${shortcut})` : label}
       className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors disabled:opacity-50 ${
         active
@@ -132,7 +136,7 @@ export const IconRail: React.FC<IconRailProps> = ({
 
       <div className="my-1.5 h-px w-6 bg-[var(--border-subtle)]" aria-hidden="true" />
 
-      <RailButton label="Add source" onClick={onAddSource}>
+      <RailButton label="Add source" tourId="add-source" onClick={onAddSource}>
         <Plus className="h-[18px] w-[18px]" />
       </RailButton>
       <RailButton
@@ -144,7 +148,7 @@ export const IconRail: React.FC<IconRailProps> = ({
       </RailButton>
 
       <div className="mt-auto flex flex-col items-center gap-1">
-        <RailButton label="Keyboard shortcuts" shortcut="?" onClick={onOpenShortcuts}>
+        <RailButton label="Keyboard shortcuts" shortcut="?" tourId="shortcuts" onClick={onOpenShortcuts}>
           <Keyboard className="h-[18px] w-[18px]" />
         </RailButton>
         <RailButton label={themeLabel} onClick={onCycleTheme}>

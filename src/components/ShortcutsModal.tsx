@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { useFocusTrap } from '../lib/useFocusTrap';
 
 const SHORTCUTS = [
@@ -14,7 +14,10 @@ const SHORTCUTS = [
   { key: '?', label: 'Show or hide this help' },
 ];
 
-export const ShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+export const ShortcutsModal: React.FC<{ onClose: () => void; onStartTour?: () => void }> = ({
+  onClose,
+  onStartTour,
+}) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true);
 
@@ -58,6 +61,17 @@ export const ShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
             </div>
           ))}
         </dl>
+
+        {onStartTour && (
+          <button
+            type="button"
+            onClick={onStartTour}
+            className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--highlight)] hover:underline"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            Take the welcome tour again
+          </button>
+        )}
       </div>
     </div>
   );

@@ -126,7 +126,7 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
 
   if (!article) {
     return (
-      <section aria-label="Reader" className="flex h-full flex-1 flex-col items-center justify-center bg-[var(--bg-surface)] px-8 text-center">
+      <section aria-label="Reader" data-tour="reader" className="flex h-full flex-1 flex-col items-center justify-center bg-[var(--bg-surface)] px-8 text-center">
         <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
           <Newspaper className="h-6 w-6" aria-hidden="true" />
         </div>
@@ -198,6 +198,7 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
   return (
     <article
       aria-label="Reader"
+      data-tour="reader"
       className="relative flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-surface)]"
     >
       {/* Header: title, metadata and actions stay visible while the body scrolls. */}

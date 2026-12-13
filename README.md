@@ -67,6 +67,7 @@ npm start
 - **OPML:** Import `.opml` / `.xml` subscription files or export your subscriptions as OPML 2.0 from **Settings — Sources → Preferences & OPML**.
 - **Demo content:** First launch seeds 6 offline demo sources across AI, Music Tech, Web Dev, Design, Tech News, and Open Source. Demo sources are clearly labeled and can be removed at any time from **Settings — Sources → Preferences & OPML → Data Maintenance**.
 - **Database location:** State persists in SQLite at `DATABASE_PATH` (default `./data/feedline.db`) with WAL mode enabled. Parent directories are created automatically on startup. The `data/` folder is git-ignored, so your reading state stays local; back it up by copying `feedline.db` while the app is stopped.
+- **Welcome tour:** A short spotlight tour runs on first launch (skipped steps adapt to mobile). Replay it from the keyboard shortcuts dialog (`?`).
 - **Keyboard shortcuts:** `/` focuses search, `j` / `k` moves between articles, `Enter` opens the reader, `r` toggles read state, `s` toggles starred, `Esc` closes panels, and `?` opens the shortcut reference.
 
 ## Deployment Notes
