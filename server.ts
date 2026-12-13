@@ -97,6 +97,7 @@ async function bootstrap(): Promise<void> {
   app.post('/api/feeds', feedFetchLimiter);
   app.post('/api/feeds/refresh', feedFetchLimiter);
   app.post('/api/feeds/:id/refresh', feedFetchLimiter);
+  app.post('/api/feeds/:id/rediscover', feedFetchLimiter);
   app.post('/api/articles/:id/full-text', feedFetchLimiter);
   app.post('/api/import/opml', opmlImportLimiter);
   app.post('/api/starter-packs/subscribe', opmlImportLimiter);

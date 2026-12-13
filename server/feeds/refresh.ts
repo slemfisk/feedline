@@ -67,6 +67,22 @@ interface SourceRow {
   is_demo: number;
   http_etag: string | null;
   http_last_modified: string | null;
+  consecutive_failures: number;
+  last_attempt_at: string | null;
+}
+
+/** Longest gap between retries of a feed that keeps failing. */
+const MAX_BACKOFF_MS = 24 * 60 * 60_000;
+
+/**
+ * Time to wait before the scheduler tries a source again: its normal interval, doubled for
+ * each consecutive failure (1st failure: 1x, 2nd: 2x, 3rd: 4x ...), capped at 24 hours.
+ */
+export function nextRefreshDelayMs(intervalMinutes: number, consecutiveFailures: number): number {
+  const base = intervalMinutes * 60_000;
+  if (consecutiveFailures <= 0) return base;
+  const factor = 2 ** Math.min(consecutiveFailures - 1, 10);
+  return Math.min(base * factor, Math.max(base, MAX_BACKOFF_MS));
 }
 
 export function upsertParsedArticles(
@@ -222,7 +238,7 @@ export async function refreshSingleSource(
 ): Promise<RefreshResult> {
   const source = db
     .prepare(
-      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo, http_etag, http_last_modified FROM sources WHERE id = ?'
+      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo, http_etag, http_last_modified, consecutive_failures, last_attempt_at FROM sources WHERE id = ?'
     )
     .get(sourceId) as SourceRow | undefined;
 
@@ -266,8 +282,11 @@ export async function refreshSingleSource(
     if (fetched.notModified) {
       // Feed unchanged since the last successful fetch: nothing to parse or store.
       db.prepare(
-        `UPDATE sources SET last_fetched_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`
-      ).run(nowIso, nowIso, source.id);
+        `UPDATE sources
+         SET last_fetched_at = ?, last_attempt_at = ?, last_error = NULL,
+             last_error_code = NULL, consecutive_failures = 0, updated_at = ?
+         WHERE id = ?`
+      ).run(nowIso, nowIso, nowIso, source.id);
       return {
         sourceId: source.id,
         title: source.title,
@@ -291,12 +310,13 @@ export async function refreshSingleSource(
 
     db.prepare(
       `UPDATE sources
-       SET last_fetched_at = ?, last_error = NULL,
+       SET last_fetched_at = ?, last_attempt_at = ?, last_error = NULL,
+           last_error_code = NULL, consecutive_failures = 0,
            favicon_url = COALESCE(favicon_url, ?),
            http_etag = ?, http_last_modified = ?,
            updated_at = ?
        WHERE id = ?`
-    ).run(nowIso, parsed.faviconUrl, fetched.etag, fetched.lastModified, nowIso, source.id);
+    ).run(nowIso, nowIso, parsed.faviconUrl, fetched.etag, fetched.lastModified, nowIso, source.id);
 
     return {
       sourceId: source.id,
@@ -313,11 +333,13 @@ export async function refreshSingleSource(
         ? err.message
         : 'Unable to refresh this feed right now.';
 
-    db.prepare('UPDATE sources SET last_error = ?, updated_at = ? WHERE id = ?').run(
-      readableMessage,
-      nowIso,
-      source.id
-    );
+    const errorCode = err instanceof FeedFetchError ? err.code : 'UNKNOWN';
+    db.prepare(
+      `UPDATE sources
+       SET last_error = ?, last_error_code = ?, consecutive_failures = consecutive_failures + 1,
+           last_attempt_at = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(readableMessage, errorCode, nowIso, nowIso, source.id);
 
     return {
       sourceId: source.id,
@@ -339,7 +361,7 @@ export async function refreshBatchSources(
 ): Promise<BatchRefreshResponse> {
   const sources = db
     .prepare(
-      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo, http_etag, http_last_modified FROM sources WHERE enabled = 1'
+      'SELECT id, title, feed_url, site_url, enabled, refresh_interval_minutes, last_fetched_at, is_demo, http_etag, http_last_modified, consecutive_failures, last_attempt_at FROM sources WHERE enabled = 1'
     )
     .all() as SourceRow[];
 
@@ -347,9 +369,14 @@ export async function refreshBatchSources(
   const targets = sources.filter((src) => {
     if (src.is_demo) return false;
     if (forceAll) return true;
-    if (!src.last_fetched_at) return true;
-    const elapsedMs = nowMs - Date.parse(src.last_fetched_at);
-    return !Number.isFinite(elapsedMs) || elapsedMs >= src.refresh_interval_minutes * 60_000;
+    // Failing feeds back off exponentially, measured from the last attempt.
+    const lastAttempt = src.last_attempt_at ?? src.last_fetched_at;
+    if (!lastAttempt) return true;
+    const elapsedMs = nowMs - Date.parse(lastAttempt);
+    return (
+      !Number.isFinite(elapsedMs) ||
+      elapsedMs >= nextRefreshDelayMs(src.refresh_interval_minutes, src.consecutive_failures)
+    );
   });
 
   const results: RefreshResult[] = new Array(targets.length);

@@ -226,6 +226,23 @@ function runMigrations(db: Database.Database): void {
     });
     migrateV5();
   }
+
+  if (!applied.has(6)) {
+    // Error code and failure streak per source: lets the UI explain errors in plain words
+    // and the scheduler back off from feeds that keep failing.
+    const migrateV6 = db.transaction(() => {
+      db.exec(`
+        ALTER TABLE sources ADD COLUMN last_error_code TEXT;
+        ALTER TABLE sources ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sources ADD COLUMN last_attempt_at TEXT;
+      `);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
+        6,
+        new Date().toISOString()
+      );
+    });
+    migrateV6();
+  }
 }
 
 function ensureDefaultSettings(db: Database.Database): void {

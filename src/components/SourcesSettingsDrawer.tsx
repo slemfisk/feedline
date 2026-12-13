@@ -24,6 +24,7 @@ import {
   useUpdateSettings,
 } from '../lib/queries';
 import { usePWAInstall } from '../lib/usePWA';
+import { FeedErrorNotice } from './FeedErrorNotice';
 import { StarterPacks } from './StarterPacks';
 import type {
   OpmlImportResult,
@@ -607,10 +608,11 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
                         </div>
 
                         {src.lastError && (
-                          <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-2 text-xs text-[var(--status-warning-text)]">
-                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            <span>{src.lastError}</span>
-                          </div>
+                          <FeedErrorNotice
+                            source={src}
+                            isRetrying={isRefreshingThis}
+                            onRetry={() => void handleRefreshOne(src.id)}
+                          />
                         )}
 
                         {isEditing && (

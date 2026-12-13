@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { VIEW_LABELS, type ActiveView } from '../lib/views';
+import { explainFeedError } from '../lib/feedErrors';
 import type { FeedsResponse, Source, ThemeMode } from '../shared/types';
 
 export interface SidebarProps {
@@ -300,7 +301,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     {src.lastError && (
                                       <AlertTriangle
                                         className="ml-1.5 h-3.5 w-3.5 text-amber-400"
-                                        aria-label={`Feed error: ${src.lastError}`}
+                                        aria-label={`Feed problem: ${explainFeedError(src).title}`}
                                       />
                                     )}
 <UnreadBadge count={src.unreadCount} active={active} />

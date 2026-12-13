@@ -17,6 +17,10 @@ export interface Source {
   refreshIntervalMinutes: number;
   lastFetchedAt: string | null;
   lastError: string | null;
+  /** Machine-readable code for lastError (e.g. HTTP_404, FETCH_TIMEOUT, INVALID_FEED). */
+  lastErrorCode: string | null;
+  /** Failed refreshes in a row; 0 when the last refresh worked. */
+  consecutiveFailures: number;
   isDemo: boolean;
   createdAt: string;
   updatedAt: string;

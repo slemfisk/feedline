@@ -146,6 +146,15 @@ export const api = {
       method: 'DELETE',
     }),
 
+  rediscoverFeed: (
+    id: string
+  ): Promise<{ source: Source; outcome: 'moved' | 'recovered'; previousFeedUrl: string }> =>
+    requestJson(
+      `/api/feeds/${encodeURIComponent(id)}/rediscover`,
+      { method: 'POST', body: JSON.stringify({}) },
+      45_000
+    ),
+
   refreshFeed: (id: string): Promise<RefreshResult> =>
     requestJson(
       `/api/feeds/${encodeURIComponent(id)}/refresh`,

@@ -175,6 +175,18 @@ export function useRefreshFeed() {
   });
 }
 
+/** Looks for a moved or broken feed's current address on its website. */
+export function useRediscoverFeed() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.rediscoverFeed,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.feeds });
+      void qc.invalidateQueries({ queryKey: ['articles'] });
+    },
+  });
+}
+
 export function useRefreshAllFeeds() {
   const qc = useQueryClient();
   return useMutation({

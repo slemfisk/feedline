@@ -13,6 +13,8 @@ process.env.DATABASE_PATH = path.join(tmpDir, 'test.db');
 let db: Database.Database;
 let closeDb: () => void;
 let upsertParsedArticles: typeof import('../server/feeds/refresh.ts').upsertParsedArticles;
+let refreshSingleSource: typeof import('../server/feeds/refresh.ts').refreshSingleSource;
+let nextRefreshDelayMs: typeof import('../server/feeds/refresh.ts').nextRefreshDelayMs;
 let buildFtsMatchQuery: typeof import('../server/search.ts').buildFtsMatchQuery;
 let stripHtmlForIndex: typeof import('../server/search.ts').stripHtmlForIndex;
 
@@ -36,7 +38,9 @@ function item(overrides: Partial<ParsedFeedItem> = {}): ParsedFeedItem {
 
 before(async () => {
   const dbModule = await import('../server/db.ts');
-  ({ upsertParsedArticles } = await import('../server/feeds/refresh.ts'));
+  ({ upsertParsedArticles, refreshSingleSource, nextRefreshDelayMs } = await import(
+    '../server/feeds/refresh.ts'
+  ));
   ({ buildFtsMatchQuery, stripHtmlForIndex } = await import('../server/search.ts'));
   db = dbModule.getDb();
   closeDb = dbModule.closeDb;
@@ -55,7 +59,7 @@ after(() => {
 describe('migrations', () => {
   it('applies all migrations in order', () => {
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4, 5]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6]);
   });
 });
 
@@ -174,5 +178,43 @@ describe('buildFtsMatchQuery', () => {
 describe('stripHtmlForIndex', () => {
   it('drops tags, scripts and decodes entities', () => {
     assert.equal(stripHtmlForIndex('<style>p{}</style><p>A&nbsp;&amp;&#39;B</p><br>C'), "A &'B C");
+  });
+});
+
+describe('refresh failure tracking', () => {
+  it('records the error code and counts consecutive failures', async () => {
+    const now = new Date().toISOString();
+    // A loopback feed URL is rejected by the SSRF guard without touching the network.
+    db.prepare(
+      `INSERT INTO sources (id, title, url, feed_url, site_url, created_at, updated_at)
+       VALUES ('src-bad', 'Bad', 'http://127.0.0.1/feed', 'http://127.0.0.1/feed', 'http://127.0.0.1', ?, ?)`
+    ).run(now, now);
+
+    const first = await refreshSingleSource(db, 'src-bad');
+    assert.equal(first.status, 'error');
+    await refreshSingleSource(db, 'src-bad');
+
+    const row = db
+      .prepare('SELECT last_error_code, consecutive_failures, last_attempt_at FROM sources WHERE id = ?')
+      .get('src-bad') as { last_error_code: string; consecutive_failures: number; last_attempt_at: string | null };
+    assert.equal(row.last_error_code, 'BLOCKED_IP');
+    assert.equal(row.consecutive_failures, 2);
+    assert.ok(row.last_attempt_at);
+  });
+});
+
+describe('nextRefreshDelayMs', () => {
+  const hour = 60 * 60_000;
+  it('uses the normal interval when healthy and on the first failure', () => {
+    assert.equal(nextRefreshDelayMs(60, 0), hour);
+    assert.equal(nextRefreshDelayMs(60, 1), hour);
+  });
+  it('doubles per further failure and caps at 24 hours', () => {
+    assert.equal(nextRefreshDelayMs(60, 2), 2 * hour);
+    assert.equal(nextRefreshDelayMs(60, 4), 8 * hour);
+    assert.equal(nextRefreshDelayMs(60, 9), 24 * hour);
+  });
+  it('never shortens an interval longer than the cap', () => {
+    assert.equal(nextRefreshDelayMs(1440, 5), 24 * hour);
   });
 });
