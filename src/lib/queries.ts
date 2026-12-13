@@ -80,7 +80,7 @@ export function useUpdateArticle() {
         // all loaded pages (opening one article with 3 pages loaded used to cost 5 requests).
         // Rows stay in place until the list is next refetched, so the list doesn't jump
         // under the reader when an Unread-view article becomes read.
-        const { contentHtml: _body, ...listFields } = article;
+        const { contentHtml: _body, fullContentHtml: _full, ...listFields } = article;
         qc.setQueriesData<InfiniteData<PaginatedArticlesResponse>>(
           { queryKey: ['articles'] },
           (data) =>
@@ -99,6 +99,17 @@ export function useUpdateArticle() {
       }
       // Sidebar unread counts: one small request.
       void qc.invalidateQueries({ queryKey: queryKeys.feeds });
+    },
+  });
+}
+
+/** Loads the full article from its original page; the server caches it on the article. */
+export function useLoadFullText() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.loadFullText(id),
+    onSuccess: ({ article }) => {
+      qc.setQueryData(queryKeys.article(article.id), article);
     },
   });
 }
@@ -169,6 +180,27 @@ export function useRefreshAllFeeds() {
   return useMutation({
     mutationFn: (force: boolean) => api.refreshAllFeeds(force),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.feeds });
+      void qc.invalidateQueries({ queryKey: ['articles'] });
+    },
+  });
+}
+
+export function useStarterPacks(enabled = true) {
+  return useQuery({
+    queryKey: ['starter-packs'],
+    queryFn: async () => (await api.getStarterPacks()).packs,
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useSubscribeStarterPacks() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (packIds: string[]) => api.subscribeStarterPacks(packIds),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['starter-packs'] });
       void qc.invalidateQueries({ queryKey: queryKeys.feeds });
       void qc.invalidateQueries({ queryKey: ['articles'] });
     },

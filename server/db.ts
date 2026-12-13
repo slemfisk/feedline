@@ -174,15 +174,57 @@ function runMigrations(db: Database.Database): void {
 
   if (!applied.has(4)) {
     // Full-text search index (FTS5) over title, summary, author and article body.
+    // Kept as originally shipped; migration 5 replaces the triggers.
     const migrateV4 = db.transaction(() => {
-      db.exec(CREATE_SEARCH_INDEX_SQL);
-      rebuildSearchIndex(db);
+      db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+          title, summary, author, body,
+          tokenize = 'unicode61 remove_diacritics 2'
+        );
+        CREATE TRIGGER IF NOT EXISTS articles_fts_ai AFTER INSERT ON articles BEGIN
+          INSERT INTO articles_fts(rowid, title, summary, author, body)
+          VALUES (new.rowid, new.title, new.summary, COALESCE(new.author, ''), strip_html(new.content_html));
+        END;
+        CREATE TRIGGER IF NOT EXISTS articles_fts_ad AFTER DELETE ON articles BEGIN
+          DELETE FROM articles_fts WHERE rowid = old.rowid;
+        END;
+        CREATE TRIGGER IF NOT EXISTS articles_fts_au
+        AFTER UPDATE OF title, summary, author, content_html ON articles BEGIN
+          DELETE FROM articles_fts WHERE rowid = old.rowid;
+          INSERT INTO articles_fts(rowid, title, summary, author, body)
+          VALUES (new.rowid, new.title, new.summary, COALESCE(new.author, ''), strip_html(new.content_html));
+        END;
+        DELETE FROM articles_fts;
+        INSERT INTO articles_fts(rowid, title, summary, author, body)
+        SELECT rowid, title, summary, COALESCE(author, ''), strip_html(content_html) FROM articles;
+      `);
       db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
         4,
         new Date().toISOString()
       );
     });
     migrateV4();
+  }
+
+  if (!applied.has(5)) {
+    // Full article text loaded on demand from the original page (Readability), cached per
+    // article and indexed for search in place of the feed's excerpt.
+    const migrateV5 = db.transaction(() => {
+      db.exec(`
+        ALTER TABLE articles ADD COLUMN full_content_html TEXT;
+        ALTER TABLE articles ADD COLUMN full_content_fetched_at TEXT;
+        DROP TRIGGER IF EXISTS articles_fts_ai;
+        DROP TRIGGER IF EXISTS articles_fts_ad;
+        DROP TRIGGER IF EXISTS articles_fts_au;
+      `);
+      db.exec(CREATE_SEARCH_INDEX_SQL);
+      rebuildSearchIndex(db);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
+        5,
+        new Date().toISOString()
+      );
+    });
+    migrateV5();
   }
 }
 

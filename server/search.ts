@@ -4,9 +4,10 @@ import { decodeSanitizerEntities } from './security/sanitize.ts';
 /**
  * Full-text search over articles, backed by an SQLite FTS5 table (`articles_fts`).
  *
- * The index is kept in sync by triggers on `articles` (see migration 4 in db.ts), so every
+ * The index is kept in sync by triggers on `articles` (migrations 4 and 5 in db.ts), so every
  * code path that inserts, edits or trims articles stays searchable without extra calls.
- * Article bodies are indexed as plain text via the `strip_html` SQL function registered below.
+ * Article bodies are indexed as plain text via the `strip_html` SQL function registered below;
+ * when the full article has been loaded from the original page, that text is indexed instead.
  *
  * FTS rows share the article's implicit rowid. VACUUM may renumber rowids of tables without
  * an INTEGER PRIMARY KEY, so call rebuildSearchIndex() after any VACUUM.
@@ -52,7 +53,7 @@ export const CREATE_SEARCH_INDEX_SQL = `
 
   CREATE TRIGGER IF NOT EXISTS articles_fts_ai AFTER INSERT ON articles BEGIN
     INSERT INTO articles_fts(rowid, title, summary, author, body)
-    VALUES (new.rowid, new.title, new.summary, COALESCE(new.author, ''), strip_html(new.content_html));
+    VALUES (new.rowid, new.title, new.summary, COALESCE(new.author, ''), strip_html(COALESCE(new.full_content_html, new.content_html)));
   END;
 
   CREATE TRIGGER IF NOT EXISTS articles_fts_ad AFTER DELETE ON articles BEGIN
@@ -60,10 +61,10 @@ export const CREATE_SEARCH_INDEX_SQL = `
   END;
 
   CREATE TRIGGER IF NOT EXISTS articles_fts_au
-  AFTER UPDATE OF title, summary, author, content_html ON articles BEGIN
+  AFTER UPDATE OF title, summary, author, content_html, full_content_html ON articles BEGIN
     DELETE FROM articles_fts WHERE rowid = old.rowid;
     INSERT INTO articles_fts(rowid, title, summary, author, body)
-    VALUES (new.rowid, new.title, new.summary, COALESCE(new.author, ''), strip_html(new.content_html));
+    VALUES (new.rowid, new.title, new.summary, COALESCE(new.author, ''), strip_html(COALESCE(new.full_content_html, new.content_html)));
   END;
 `;
 
@@ -73,7 +74,9 @@ export function rebuildSearchIndex(db: Database.Database): void {
     db.exec('DELETE FROM articles_fts');
     db.exec(`
       INSERT INTO articles_fts(rowid, title, summary, author, body)
-      SELECT rowid, title, summary, COALESCE(author, ''), strip_html(content_html) FROM articles
+      SELECT rowid, title, summary, COALESCE(author, ''),
+             strip_html(COALESCE(full_content_html, content_html))
+      FROM articles
     `);
   })();
 }

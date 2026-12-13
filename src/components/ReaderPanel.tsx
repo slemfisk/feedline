@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Check,
   ChevronLeft,
   Circle,
   ExternalLink,
   FileText,
+  LoaderCircle,
   Newspaper,
   Share2,
   Star,
@@ -14,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatFullDate } from '../lib/format';
+import { useLoadFullText } from '../lib/queries';
 import { isSafeExternalUrl, sanitizeClientHtmlBoundary } from '../lib/sanitizeClient';
 import { estimateReadingMinutes } from '../lib/views';
 import type { Article } from '../shared/types';
@@ -39,6 +42,8 @@ const TEXT_SIZES = [
   { label: 'Large', value: '1.1875rem' },
 ] as const;
 const TEXT_SIZE_KEY = 'feedline.readerTextSize';
+/** Feed bodies shorter than this (in characters of text) are treated as a preview. */
+const PREVIEW_TEXT_CHARS = 700;
 
 function loadTextSize(): number {
   const stored = Number(globalThis.localStorage?.getItem(TEXT_SIZE_KEY));
@@ -68,12 +73,18 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
   const [heroError, setHeroError] = useState(false);
   const [textSize, setTextSize] = useState(loadTextSize);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
+  // When the full article has been loaded, it is shown by default; this flips back to the feed's version.
+  const [showFeedVersion, setShowFeedVersion] = useState(false);
+  const loadFull = useLoadFullText();
+  const resetLoadFull = loadFull.reset;
 
   useEffect(() => {
     setHeroError(false);
     setShareStatus(null);
+    setShowFeedVersion(false);
+    resetLoadFull();
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [article?.id]);
+  }, [article?.id, resetLoadFull]);
 
   // On mobile the reader replaces the list, so move focus to the article heading.
   useEffect(() => {
@@ -82,8 +93,16 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
 
   // Sanitized body. When the lead image also appears in the body, it is lifted out so it can
   // be shown once as the wide hero (as in the reference layout) instead of being skipped.
+  const hasFullText = Boolean(article?.fullContentHtml);
+  const showingFullText = hasFullText && !showFeedVersion;
+  const sourceHtml = article
+    ? showingFullText
+      ? article.fullContentHtml!
+      : article.contentHtml
+    : '';
+
   const { safeHtml, bodyText } = useMemo(() => {
-    const html = article ? sanitizeClientHtmlBoundary(article.contentHtml) : '';
+    const html = sourceHtml ? sanitizeClientHtmlBoundary(sourceHtml) : '';
     if (!html) return { safeHtml: "", bodyText: "" };
     const doc = new DOMParser().parseFromString(html, 'text/html');
     if (article?.imageUrl) {
@@ -103,7 +122,7 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
       safeHtml: doc.body.innerHTML,
       bodyText: (doc.body.textContent || '').replace(/\s+/g, ' ').trim(),
     };
-  }, [article?.contentHtml, article?.imageUrl]);
+  }, [sourceHtml, article?.imageUrl]);
 
   if (!article) {
     return (
@@ -123,7 +142,24 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
 
   const hasExternalLink = !article.sourceIsDemo && isSafeExternalUrl(article.link);
   const linkProps = openLinksInNewTab ? { target: '_blank', rel: 'noopener noreferrer' } : {};
-  const readingMinutes = estimateReadingMinutes(article.contentHtml || article.summary);
+  const readingMinutes = estimateReadingMinutes(sourceHtml || article.summary);
+  // Offer the full article when the feed only carries a short preview.
+  const canLoadFullText = hasExternalLink && !hasFullText;
+  const looksLikePreview =
+    canLoadFullText && !isLoadingBody && (bodyText || article.summary).length < PREVIEW_TEXT_CHARS;
+  const fullTextError = loadFull.isError
+    ? loadFull.error instanceof Error
+      ? loadFull.error.message
+      : 'Could not load the full article.'
+    : null;
+
+  const handleFullText = () => {
+    if (hasFullText) {
+      setShowFeedVersion((v) => !v);
+      return;
+    }
+    if (!loadFull.isPending) loadFull.mutate(article.id);
+  };
 
   const showHeroImage = Boolean(article.imageUrl) && !heroError;
 
@@ -236,6 +272,29 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
             {article.isRead ? 'Mark Unread' : 'Mark Read'}
           </button>
           {hasExternalLink && (
+            <button
+              type="button"
+              onClick={handleFullText}
+              disabled={loadFull.isPending}
+              aria-pressed={hasFullText ? showingFullText : undefined}
+              title={
+                hasFullText
+                  ? showingFullText
+                    ? "Showing the full article. Click for the feed's version"
+                    : 'Show the full article'
+                  : 'Load the full article from the original page'
+              }
+              className={`${actionBtn} ${showingFullText ? 'border-[var(--highlight)]! text-[var(--highlight)]!' : ''}`}
+            >
+              {loadFull.isPending ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {loadFull.isPending ? 'Loading…' : 'Full Article'}
+            </button>
+          )}
+          {hasExternalLink && (
             <button type="button" onClick={() => void handleShare()} className={actionBtn}>
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
               {shareStatus ?? 'Share'}
@@ -256,8 +315,15 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
               Original
             </a>
           )}
-          <span className="sr-only" aria-live="polite">{shareStatus ?? ''}</span>
+          <span className="sr-only" aria-live="polite">
+            {shareStatus ?? (loadFull.isPending ? 'Loading full article' : loadFull.isSuccess ? 'Full article loaded' : '')}
+          </span>
         </div>
+        {fullTextError && (
+          <p role="alert" className="mt-2 text-[12px] text-rose-300">
+            {fullTextError}
+          </p>
+        )}
       </header>
 
       {/* Body scrolls independently of the article list. */}
@@ -302,6 +368,27 @@ export const ReaderPanel: React.FC<ReaderPanelProps> = ({
             <p className="text-[length:var(--reader-font-size)] leading-relaxed text-[var(--text-secondary)]">
               {article.summary || 'This feed entry has a headline and link but no article text.'}
             </p>
+          )}
+
+          {looksLikePreview && (
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[var(--border-strong)] px-4 py-3">
+              <p className="text-[13px] text-[var(--text-secondary)]">
+                This feed only includes a preview of the article.
+              </p>
+              <button
+                type="button"
+                onClick={handleFullText}
+                disabled={loadFull.isPending}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-60"
+              >
+                {loadFull.isPending ? (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {loadFull.isPending ? 'Loading…' : 'Load full article'}
+              </button>
+            </div>
           )}
 
           <div className="mt-10 border-t border-[var(--border-subtle)] pt-5">

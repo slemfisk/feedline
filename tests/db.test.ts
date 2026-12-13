@@ -55,7 +55,7 @@ after(() => {
 describe('migrations', () => {
   it('applies all migrations in order', () => {
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5]);
   });
 });
 
@@ -142,6 +142,13 @@ describe('full-text search index', () => {
 
     db.prepare("DELETE FROM articles WHERE dedup_key = 'guid:fts1'").run();
     assert.deepEqual(search('quantum'), []);
+  });
+
+  it('indexes the loaded full article instead of the feed excerpt', () => {
+    upsertParsedArticles(db, SOURCE_ID, [item({ dedupKey: 'guid:fts2', guid: 'fts2', contentHtml: '<p>Short teaser</p>' })], 100);
+    assert.deepEqual(search('photosynthesis'), []);
+    db.prepare("UPDATE articles SET full_content_html = '<p>A long piece about photosynthesis</p>' WHERE dedup_key = 'guid:fts2'").run();
+    assert.deepEqual(search('photosynthesis'), ['guid:fts2']);
   });
 
   it('does not reindex on read-state changes', () => {

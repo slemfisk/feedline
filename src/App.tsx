@@ -76,7 +76,11 @@ export default function App() {
     () => globalThis.localStorage?.getItem(SIDEBAR_KEY) !== 'false'
   );
   const [overlaySidebarOpen, setOverlaySidebarOpen] = useState(false);
-  const [drawerState, setDrawerState] = useState<{ tab: DrawerTab; focusAdd: boolean } | null>(null);
+  const [drawerState, setDrawerState] = useState<{
+    tab: DrawerTab;
+    focusAdd: boolean;
+    showStarterPacks?: boolean;
+  } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [keyboardFocusedId, setKeyboardFocusedId] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<{
@@ -286,9 +290,9 @@ export default function App() {
     }
   }, [updateParams]);
 
-  const handleOpenDrawer = useCallback((tab: DrawerTab, focusAdd = false) => {
+  const handleOpenDrawer = useCallback((tab: DrawerTab, focusAdd = false, showStarterPacks = false) => {
     setOverlaySidebarOpen(false);
-    setDrawerState({ tab, focusAdd });
+    setDrawerState({ tab, focusAdd, showStarterPacks });
   }, []);
 
   const handleToggleSidebar = useCallback(() => {
@@ -656,6 +660,10 @@ export default function App() {
           Includes offline demo feeds.{' '}
           <button type="button" onClick={() => handleOpenDrawer('sources', true)} className="font-medium text-[var(--highlight)] hover:underline">
             Add a live feed
+          </button>{' '}
+          or{' '}
+          <button type="button" onClick={() => handleOpenDrawer('sources', false, true)} className="font-medium text-[var(--highlight)] hover:underline">
+            pick a starter pack
           </button>
         </p>
       )}
@@ -808,6 +816,7 @@ export default function App() {
             <SourcesSettingsDrawer
               initialTab={drawerState.tab}
               focusAddInput={drawerState.focusAdd}
+              showStarterPacks={drawerState.showStarterPacks}
               sources={sources}
               categories={categories}
               settings={settings}

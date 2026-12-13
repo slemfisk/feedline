@@ -1,11 +1,8 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
 import { XMLParser } from 'fast-xml-parser';
 import { z } from 'zod';
-import { getDb, getSettingsRow } from '../db.ts';
-import { discoverAndParseFeed } from '../feeds/discovery.ts';
-import { upsertParsedArticles } from '../feeds/refresh.ts';
-import { FeedFetchError, canonicalizeFeedUrl } from '../security/ssrf.ts';
+import { getDb } from '../db.ts';
+import { subscribeToFeeds, type FeedToSubscribe } from '../feeds/subscribe.ts';
 import { asyncHandler, sendApiError } from './helpers.ts';
 import type { OpmlImportResult } from '../../src/shared/types.ts';
 
@@ -24,11 +21,7 @@ interface OpmlOutlineNode {
   outline?: OpmlOutlineNode | OpmlOutlineNode[];
 }
 
-interface ExtractedOutlineEntry {
-  title: string;
-  feedUrl: string;
-  category: string;
-}
+type ExtractedOutlineEntry = FeedToSubscribe;
 
 /**
  * Improved: the parser runs with processEntities:false (avoids entity-expansion attacks), which
@@ -91,7 +84,6 @@ opmlRouter.post(
   asyncHandler(async (req, res) => {
     const db = getDb();
     const { opmlXml } = importOpmlSchema.parse(req.body);
-    const settings = getSettingsRow(db);
 
     const parser = new XMLParser({
       ignoreAttributes: false,
@@ -128,97 +120,7 @@ opmlRouter.post(
       ...(truncatedCount > 0 ? { truncatedCount } : {}),
     };
 
-    const existingRows = db.prepare('SELECT feed_url FROM sources').all() as Array<{
-      feed_url: string;
-    }>;
-    const existingSet = new Set(existingRows.map((r) => canonicalizeFeedUrl(r.feed_url)));
-    const seenInFile = new Set<string>();
-
-    const toProcess: ExtractedOutlineEntry[] = [];
-    for (const entry of entries.slice(0, MAX_OPML_ENTRIES)) {
-      const normalizedKey = canonicalizeFeedUrl(entry.feedUrl);
-      if (existingSet.has(normalizedKey) || seenInFile.has(normalizedKey)) {
-        result.skipped.push({
-          title: entry.title,
-          feedUrl: entry.feedUrl,
-          reason: 'Already subscribed',
-        });
-      } else {
-        seenInFile.add(normalizedKey);
-        toProcess.push(entry);
-      }
-    }
-
-    const concurrency = 3;
-    for (let i = 0; i < toProcess.length; i += concurrency) {
-      const chunk = toProcess.slice(i, i + concurrency);
-      await Promise.all(
-        chunk.map(async (entry) => {
-          try {
-            const discovered = await discoverAndParseFeed(entry.feedUrl);
-            const canonicalDiscovered = canonicalizeFeedUrl(discovered.feedUrl);
-            if (existingSet.has(canonicalDiscovered)) {
-              result.skipped.push({
-                title: entry.title,
-                feedUrl: discovered.feedUrl,
-                reason: 'Already subscribed',
-              });
-              return;
-            }
-
-            const id = crypto.randomUUID();
-            const nowIso = new Date().toISOString();
-            const title = entry.title !== entry.feedUrl ? entry.title : discovered.parsed.title;
-
-            db.transaction(() => {
-              db.prepare(`
-                INSERT INTO sources (
-                  id, title, url, feed_url, site_url, category, description,
-                  favicon_url, enabled, refresh_interval_minutes, last_fetched_at,
-                  last_error, is_demo, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, 0, ?, ?)
-              `).run(
-                id,
-                title,
-                entry.feedUrl,
-                discovered.feedUrl,
-                discovered.parsed.siteUrl,
-                entry.category,
-                discovered.parsed.description,
-                discovered.parsed.faviconUrl,
-                settings.refreshIntervalMinutes,
-                nowIso,
-                nowIso,
-                nowIso
-              );
-
-              upsertParsedArticles(
-                db,
-                id,
-                discovered.parsed.items,
-                settings.maxArticlesPerSource
-              );
-            })();
-
-            existingSet.add(canonicalDiscovered);
-            result.added.push({
-              title,
-              feedUrl: discovered.feedUrl,
-              category: entry.category,
-            });
-          } catch (err) {
-            result.failed.push({
-              title: entry.title,
-              feedUrl: entry.feedUrl,
-              error:
-                err instanceof FeedFetchError
-                  ? err.message
-                  : 'Unable to validate or parse this feed.',
-            });
-          }
-        })
-      );
-    }
+    await subscribeToFeeds(db, entries.slice(0, MAX_OPML_ENTRIES), result);
 
     res.json(result);
   })

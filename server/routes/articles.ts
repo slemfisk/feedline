@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db.ts';
 import { buildFtsMatchQuery } from '../search.ts';
+import { extractReadableArticle } from '../feeds/fullText.ts';
+import { FeedFetchError } from '../security/ssrf.ts';
 import { asyncHandler, sendApiError } from './helpers.ts';
 import type { Article, PaginatedArticlesResponse } from '../../src/shared/types.ts';
 
@@ -83,6 +85,7 @@ interface ArticleJoinedRow {
   author: string | null;
   summary: string;
   content_html?: string;
+  full_content_html?: string | null;
   image_url: string | null;
   published_at: string;
   fetched_at: string;
@@ -133,6 +136,7 @@ function mapArticleRow(row: ArticleJoinedRow): Article {
     author: row.author,
     summary: row.summary,
     contentHtml: row.content_html ?? '',
+    fullContentHtml: row.full_content_html ?? null,
     imageUrl: row.image_url,
     publishedAt: row.published_at,
     fetchedAt: row.fetched_at,
@@ -374,6 +378,49 @@ articlesRouter.get(
     }
 
     res.json({ article: mapArticleRow(row) });
+  })
+);
+
+// Loads the full article from the original page and caches it on the article.
+articlesRouter.post(
+  '/:id/full-text',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const selectDetail = db.prepare(
+      `SELECT ${ARTICLE_DETAIL_COLUMNS}
+       FROM articles a
+       JOIN sources s ON s.id = a.source_id
+       WHERE a.id = ?`
+    );
+    const row = selectDetail.get(req.params.id) as ArticleJoinedRow | undefined;
+
+    if (!row) {
+      sendApiError(res, 404, 'ARTICLE_NOT_FOUND', 'Article not found.');
+      return;
+    }
+    if (row.source_is_demo) {
+      sendApiError(res, 400, 'DEMO_ARTICLE', 'Demo articles have no original page to load.');
+      return;
+    }
+    if (row.full_content_html) {
+      res.json({ article: mapArticleRow(row) });
+      return;
+    }
+
+    try {
+      const readable = await extractReadableArticle(row.link);
+      db.prepare(
+        'UPDATE articles SET full_content_html = ?, full_content_fetched_at = ? WHERE id = ?'
+      ).run(readable.html, new Date().toISOString(), row.id);
+    } catch (err) {
+      if (err instanceof FeedFetchError) {
+        sendApiError(res, err.statusCode === 404 ? 422 : err.statusCode, err.code, err.message);
+        return;
+      }
+      throw err;
+    }
+
+    res.json({ article: mapArticleRow(selectDetail.get(row.id) as ArticleJoinedRow) });
   })
 );
 

@@ -11,6 +11,7 @@ import type {
   Settings,
   SortOrder,
   Source,
+  StarterPack,
 } from '../shared/types';
 
 export class ApiClientError extends Error {
@@ -187,6 +188,13 @@ export const api = {
   getArticleById: (id: string): Promise<{ article: Article }> =>
     requestJson(`/api/articles/${encodeURIComponent(id)}`),
 
+  loadFullText: (id: string): Promise<{ article: Article }> =>
+    requestJson(
+      `/api/articles/${encodeURIComponent(id)}/full-text`,
+      { method: 'POST' },
+      30_000
+    ),
+
   updateArticle: (
     id: string,
     input: Partial<Pick<Article, 'isRead' | 'isSaved' | 'isHidden'>>
@@ -225,6 +233,15 @@ export const api = {
           : {}),
       }),
     }),
+
+  getStarterPacks: (): Promise<{ packs: StarterPack[] }> => requestJson('/api/starter-packs'),
+
+  subscribeStarterPacks: (packIds: string[]): Promise<OpmlImportResult> =>
+    requestJson(
+      '/api/starter-packs/subscribe',
+      { method: 'POST', body: JSON.stringify({ packIds }) },
+      90_000
+    ),
 
   importOpml: (opmlXml: string): Promise<OpmlImportResult> =>
     requestJson(

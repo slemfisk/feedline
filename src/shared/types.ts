@@ -37,6 +37,8 @@ export interface Article {
   author: string | null;
   summary: string;
   contentHtml: string;
+  /** Full article text extracted from the original page, once loaded. Detail responses only. */
+  fullContentHtml: string | null;
   imageUrl: string | null;
   publishedAt: string;
   fetchedAt: string;
@@ -107,4 +109,11 @@ export interface OpmlImportResult {
   skipped: Array<{ title: string; feedUrl: string; reason: string }>;
   failed: Array<{ title: string; feedUrl: string; error: string }>;
   truncatedCount?: number;
+}
+
+export interface StarterPack {
+  id: string;
+  title: string;
+  description: string;
+  feeds: Array<{ title: string; siteUrl: string; subscribed: boolean }>;
 }

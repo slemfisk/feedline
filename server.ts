@@ -11,6 +11,7 @@ import { feedsRouter } from './server/routes/feeds.ts';
 import { handleRouteError, sendApiError } from './server/routes/helpers.ts';
 import { opmlRouter } from './server/routes/opml.ts';
 import { settingsRouter } from './server/routes/settings.ts';
+import { starterPacksRouter } from './server/routes/starterPacks.ts';
 import { seedDemoDataIfFirstLaunch } from './server/seed.ts';
 
 function createSlidingWindowRateLimiter(maxRequests: number, windowMs: number): RequestHandler {
@@ -96,12 +97,15 @@ async function bootstrap(): Promise<void> {
   app.post('/api/feeds', feedFetchLimiter);
   app.post('/api/feeds/refresh', feedFetchLimiter);
   app.post('/api/feeds/:id/refresh', feedFetchLimiter);
+  app.post('/api/articles/:id/full-text', feedFetchLimiter);
   app.post('/api/import/opml', opmlImportLimiter);
+  app.post('/api/starter-packs/subscribe', opmlImportLimiter);
 
   app.use('/api/feeds', feedsRouter);
   app.use('/api/articles', articlesRouter);
   app.use('/api', opmlRouter);
   app.use('/api/settings', settingsRouter);
+  app.use('/api/starter-packs', starterPacksRouter);
 
   app.use('/api', (_req, res) => {
     sendApiError(res, 404, 'ENDPOINT_NOT_FOUND', 'Requested API endpoint does not exist.');

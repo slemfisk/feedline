@@ -24,6 +24,7 @@ import {
   useUpdateSettings,
 } from '../lib/queries';
 import { usePWAInstall } from '../lib/usePWA';
+import { StarterPacks } from './StarterPacks';
 import type {
   OpmlImportResult,
   Settings,
@@ -37,6 +38,8 @@ export type DrawerTab = 'sources' | 'preferences';
 export interface SourcesSettingsDrawerProps {
   initialTab: DrawerTab;
   focusAddInput?: boolean;
+  /** Open with the starter packs expanded and scrolled into view. */
+  showStarterPacks?: boolean;
   sources: Source[];
   categories: string[];
   settings: Settings;
@@ -66,6 +69,7 @@ const INTERVAL_OPTIONS = [
 export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
   initialTab,
   focusAddInput = false,
+  showStarterPacks = false,
   sources,
   categories,
   settings,
@@ -525,6 +529,11 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
               </button>
             </form>
 
+            <StarterPacks
+              defaultOpen={showStarterPacks || !sources.some((src) => !src.isDemo)}
+              scrollIntoView={showStarterPacks}
+            />
+
             {/* Your sources list right below Add source */}
             <section className="space-y-2.5 border-t border-[var(--border-subtle)] pt-5">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">
@@ -533,7 +542,7 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
 
               {sources.length === 0 ? (
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-center text-xs text-[var(--text-secondary)]">
-                  No feeds subscribed yet. Paste a website or feed URL above, or import OPML under Preferences.
+                  No feeds subscribed yet. Paste a website or feed URL above, pick a starter pack, or import OPML under Preferences.
                 </div>
               ) : (
                 <div className="space-y-2.5">
