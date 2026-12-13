@@ -26,6 +26,7 @@ import {
 } from '../lib/queries';
 import { usePWAInstall } from '../lib/usePWA';
 import { FeedErrorNotice } from './FeedErrorNotice';
+import { RulesSection } from './RulesSection';
 import { StarterPacks } from './StarterPacks';
 import type {
   OpmlImportResult,
@@ -941,6 +942,8 @@ export const SourcesSettingsDrawer: React.FC<SourcesSettingsDrawerProps> = ({
                 </p>
               </div>
             </section>
+
+            <RulesSection sources={sources} />
 
             {/* OPML Import & Export */}
             <section className="space-y-3 border-t border-[var(--border-subtle)] pt-5">

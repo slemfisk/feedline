@@ -10,6 +10,7 @@ import { articlesRouter } from './server/routes/articles.ts';
 import { feedsRouter } from './server/routes/feeds.ts';
 import { handleRouteError, sendApiError } from './server/routes/helpers.ts';
 import { opmlRouter } from './server/routes/opml.ts';
+import { rulesRouter } from './server/routes/rules.ts';
 import { settingsRouter } from './server/routes/settings.ts';
 import { starterPacksRouter } from './server/routes/starterPacks.ts';
 import { pruneOldArticles } from './server/retention.ts';
@@ -119,6 +120,7 @@ async function bootstrap(): Promise<void> {
   app.use('/api', opmlRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/starter-packs', starterPacksRouter);
+  app.use('/api/rules', rulesRouter);
 
   app.use('/api', (_req, res) => {
     sendApiError(res, 404, 'ENDPOINT_NOT_FOUND', 'Requested API endpoint does not exist.');

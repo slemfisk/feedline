@@ -265,6 +265,29 @@ function runMigrations(db: Database.Database): void {
     });
     migrateV7();
   }
+
+  if (!applied.has(8)) {
+    // Article rules (filters) that mark read, hide or star new articles by keyword.
+    const migrateV8 = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS article_rules (
+          id TEXT PRIMARY KEY,
+          pattern TEXT NOT NULL,
+          field TEXT NOT NULL CHECK (field IN ('any', 'title', 'author')),
+          source_id TEXT REFERENCES sources(id) ON DELETE CASCADE,
+          action TEXT NOT NULL CHECK (action IN ('mark_read', 'hide', 'star')),
+          enabled INTEGER NOT NULL DEFAULT 1,
+          match_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+      `);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
+        8,
+        new Date().toISOString()
+      );
+    });
+    migrateV8();
+  }
 }
 
 function ensureDefaultSettings(db: Database.Database): void {

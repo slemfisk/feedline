@@ -61,7 +61,7 @@ after(() => {
 describe('migrations', () => {
   it('applies all migrations in order', () => {
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8]);
   });
 });
 
@@ -281,5 +281,35 @@ describe('retention and tombstones', () => {
       .prepare('SELECT a.dedup_key AS k FROM articles a WHERE a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?)')
       .all(buildFtsMatchQuery('zeppelin')) as Array<{ k: string }>;
     assert.deepEqual(rows.map((r) => r.k), ['r:zeppelin']);
+  });
+});
+
+describe('article rules on insert', () => {
+  it('applies matching rules to new articles and counts matches', async () => {
+    const { applyRuleToExisting } = await import('../server/rules.ts');
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO article_rules (id, pattern, field, source_id, action, enabled, match_count, created_at)
+       VALUES ('rule-hide', 'sponsored', 'title', NULL, 'hide', 1, 0, ?),
+              ('rule-star', 'zebra', 'any', NULL, 'star', 1, 0, ?)`
+    ).run(now, now);
+
+    const res = upsertParsedArticles(db, SOURCE_ID, [
+      item({ dedupKey: 'rule:1', guid: 'rule:1', title: 'Sponsored: buy now', publishedAt: now }),
+      item({ dedupKey: 'rule:2', guid: 'rule:2', title: 'Zoo news', contentHtml: '<p>A zebra escaped</p>', publishedAt: now }),
+    ], 100, 0);
+    assert.equal(res.addedCount, 1, 'hidden articles are not counted as new');
+
+    const flags = (k: string) =>
+      db.prepare('SELECT is_read, is_hidden, is_saved FROM articles WHERE dedup_key = ?').get(k) as Record<string, number>;
+    assert.deepEqual(flags('rule:1'), { is_read: 1, is_hidden: 1, is_saved: 0 });
+    assert.deepEqual(flags('rule:2'), { is_read: 0, is_hidden: 0, is_saved: 1 });
+
+    const counts = db.prepare('SELECT id, match_count FROM article_rules ORDER BY id').all();
+    assert.deepEqual(counts, [{ id: 'rule-hide', match_count: 1 }, { id: 'rule-star', match_count: 1 }]);
+
+    // Applying to existing articles changes nothing new for already-starred ones.
+    assert.equal(applyRuleToExisting(db, 'rule-star'), 0);
+    db.prepare('DELETE FROM article_rules').run();
   });
 });

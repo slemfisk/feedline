@@ -123,3 +123,20 @@ export interface StarterPack {
   description: string;
   feeds: Array<{ title: string; siteUrl: string; subscribed: boolean }>;
 }
+
+export type RuleField = 'any' | 'title' | 'author';
+export type RuleAction = 'mark_read' | 'hide' | 'star';
+
+/** "When <field> contains <pattern> (in <source> or any feed), <action> new articles." */
+export interface ArticleRule {
+  id: string;
+  pattern: string;
+  field: RuleField;
+  /** null: applies to every feed. */
+  sourceId: string | null;
+  action: RuleAction;
+  enabled: boolean;
+  /** Articles this rule has acted on so far. */
+  matchCount: number;
+  createdAt: string;
+}

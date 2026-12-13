@@ -1,5 +1,8 @@
 import type {
   ApiErrorPayload,
+  ArticleRule,
+  RuleAction,
+  RuleField,
   Article,
   BatchRefreshResponse,
   DateRangeFilter,
@@ -242,6 +245,26 @@ export const api = {
           : {}),
       }),
     }),
+
+  getRules: (): Promise<{ rules: ArticleRule[] }> => requestJson('/api/rules'),
+
+  createRule: (input: {
+    pattern: string;
+    field: RuleField;
+    sourceId: string | null;
+    action: RuleAction;
+    applyToExisting: boolean;
+  }): Promise<{ rule: ArticleRule; appliedCount: number }> =>
+    requestJson('/api/rules', { method: 'POST', body: JSON.stringify(input) }),
+
+  setRuleEnabled: (id: string, enabled: boolean): Promise<{ rule: ArticleRule }> =>
+    requestJson(`/api/rules/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  deleteRule: (id: string): Promise<{ deleted: boolean; restoredCount: number }> =>
+    requestJson(`/api/rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   getStarterPacks: (): Promise<{ packs: StarterPack[] }> => requestJson('/api/starter-packs'),
 

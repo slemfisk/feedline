@@ -198,6 +198,46 @@ export function useRefreshAllFeeds() {
   });
 }
 
+export function useRules() {
+  return useQuery({
+    queryKey: ['rules'],
+    queryFn: async () => (await api.getRules()).rules,
+    staleTime: 30_000,
+  });
+}
+
+export function useRuleMutations() {
+  const qc = useQueryClient();
+  const onRulesChanged = () => void qc.invalidateQueries({ queryKey: ['rules'] });
+  return {
+    create: useMutation({
+      mutationFn: api.createRule,
+      onSuccess: ({ appliedCount }) => {
+        onRulesChanged();
+        if (appliedCount > 0) {
+          void qc.invalidateQueries({ queryKey: ['articles'] });
+          void qc.invalidateQueries({ queryKey: queryKeys.feeds });
+        }
+      },
+    }),
+    setEnabled: useMutation({
+      mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+        api.setRuleEnabled(id, enabled),
+      onSuccess: onRulesChanged,
+    }),
+    remove: useMutation({
+      mutationFn: api.deleteRule,
+      onSuccess: ({ restoredCount }) => {
+        onRulesChanged();
+        if (restoredCount > 0) {
+          void qc.invalidateQueries({ queryKey: ['articles'] });
+          void qc.invalidateQueries({ queryKey: queryKeys.feeds });
+        }
+      },
+    }),
+  };
+}
+
 export function useStarterPacks(enabled = true) {
   return useQuery({
     queryKey: ['starter-packs'],

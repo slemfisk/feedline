@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { getSettingsRow } from '../db.ts';
 import { retentionCutoffIso } from '../retention.ts';
+import { loadActiveRules, matchingRules, recordRuleMatches, ruleEffects } from '../rules.ts';
 import { FeedFetchError, safeFetchText, type ConditionalHeaders } from '../security/ssrf.ts';
 import { parseFeedContent, type ParsedFeedItem } from './parser.ts';
 import type { BatchRefreshResponse, RefreshResult } from '../../src/shared/types.ts';
@@ -112,8 +113,9 @@ export function upsertParsedArticles(
       id, source_id, dedup_key, guid, title, link, author,
       summary, content_html, image_url, published_at, fetched_at,
       is_read, is_saved, is_hidden
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const rules = loadActiveRules(db);
 
   // Improved: only rewrite rows whose content actually changed. Previously every existing item
   // was rewritten on every refresh (needless WAL writes) and counted as "updated", so a feed
@@ -167,6 +169,8 @@ export function upsertParsedArticles(
       } else {
         if (cutoffIso && item.hasPublishedDate && item.publishedAt < cutoffIso) continue;
         if (isTombstoned.get(sourceId, item.dedupKey)) continue;
+        const matched = rules.length ? matchingRules(rules, sourceId, item) : [];
+        const fx = ruleEffects(matched);
         insertStmt.run(
           crypto.randomUUID(),
           sourceId,
@@ -179,9 +183,14 @@ export function upsertParsedArticles(
           item.contentHtml,
           item.imageUrl,
           item.publishedAt,
-          nowIso
+          nowIso,
+          fx.isRead ? 1 : 0,
+          fx.isSaved ? 1 : 0,
+          fx.isHidden ? 1 : 0
         );
-        addedCount++;
+        recordRuleMatches(db, matched);
+        // Articles a rule hides don't count as new.
+        if (!fx.isHidden) addedCount++;
       }
     }
 
